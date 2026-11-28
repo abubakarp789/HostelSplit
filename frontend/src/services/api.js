@@ -15,6 +15,13 @@ async function apiRequest(path, { method = "GET", token = "", body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
+  if (res.status === 204) {
+    if (!res.ok) {
+      throw new Error(`Request failed (HTTP ${res.status})`);
+    }
+    return null;
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const error = new Error(extractErrorMessage(data, res.status));
@@ -32,6 +39,19 @@ export function createHousehold(name, memberNames) {
   return apiRequest("/api/households", {
     method: "POST",
     body: { name, member_names: memberNames },
+  });
+}
+
+export function createSampleHousehold() {
+  return apiRequest("/api/households/sample", {
+    method: "POST",
+  });
+}
+
+export function deleteHousehold(householdId, token) {
+  return apiRequest(`/api/households/${encodeURIComponent(householdId)}`, {
+    method: "DELETE",
+    token,
   });
 }
 

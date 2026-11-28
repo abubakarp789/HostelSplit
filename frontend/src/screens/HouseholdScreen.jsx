@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ExpenseDialog from "../components/ExpenseDialog";
+import HouseholdSettingsDialog from "../components/HouseholdSettingsDialog";
 import MemberBreakdownDialog from "../components/MemberBreakdownDialog";
 import RepaymentDialog from "../components/RepaymentDialog";
+import SummaryDialog from "../components/SummaryDialog";
 import {
   addExpense,
   addMember,
   deleteExpense,
+  deleteHousehold,
   getHousehold,
   recordRepayment,
   updateExpense,
@@ -33,9 +36,14 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [pastedLink, setPastedLink] = useState("");
   const [pasteError, setPasteError] = useState("");
 
-  // Share panel state
-  const [showInvite, setShowInvite] = useState(false);
-  const [copiedInvite, setCopiedInvite] = useState(false);
+  // Settings & Summary dialog state
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryStale, setSummaryStale] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // Add/edit member state
   const [newMemberName, setNewMemberName] = useState("");
@@ -111,7 +119,12 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     setToken(stored);
     setSnapshot(null);
     setError("");
-    setShowInvite(false);
+    setSettingsOpen(false);
+    setSummaryOpen(false);
+    setSummaryStale(false);
+    setSummaryError("");
+    setDeleteBusy(false);
+    setDeleteError("");
     setEditingMemberId("");
     setMemberError("");
     setExpenseFormOpen(false);
@@ -141,7 +154,19 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     if (!token || status !== "ready") return undefined;
 
     function refreshIfIdle() {
-      if (expenseFormOpen || expenseBusy || memberBusy || repaymentFormOpen || repaymentBusy) return;
+      if (
+        expenseFormOpen ||
+        expenseBusy ||
+        memberBusy ||
+        repaymentFormOpen ||
+        repaymentBusy ||
+        summaryOpen ||
+        summaryBusy ||
+        settingsOpen ||
+        deleteBusy
+      ) {
+        return;
+      }
       loadSnapshot(token);
     }
 
@@ -165,6 +190,10 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     memberBusy,
     repaymentFormOpen,
     repaymentBusy,
+    summaryOpen,
+    summaryBusy,
+    settingsOpen,
+    deleteBusy,
     loadSnapshot,
   ]);
 
@@ -330,13 +359,59 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
 
   const inviteUrl = token ? `${window.location.origin}/h/${householdId}#token=${token}` : "";
 
-  async function handleCopyInvite() {
-    if (!inviteUrl) return;
+  async function handleOpenSummary() {
+    if (summaryBusy) return;
+    setSummaryBusy(true);
+    setSummaryError("");
+    setSummaryStale(false);
     try {
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopiedInvite(true);
-    } catch {
-      setCopiedInvite(false);
+      const fresh = await getHousehold(householdId, token);
+      saveHouseholdLocally({
+        household_id: fresh.household_id,
+        name: fresh.name,
+        token,
+      });
+      hasSnapshotRef.current = true;
+      setSnapshot(fresh);
+      setLastRefreshed(new Date().toLocaleTimeString());
+      setSummaryOpen(true);
+    } catch (err) {
+      if (err.status === 404) {
+        removeSavedHousehold(householdId);
+        hasSnapshotRef.current = false;
+        setToken("");
+        setSnapshot(null);
+        setStatus("unavailable");
+      } else {
+        setSummaryError(err.message || "Could not refresh latest snapshot before opening summary.");
+      }
+    } finally {
+      setSummaryBusy(false);
+    }
+  }
+
+  function handleRemoveFromDevice() {
+    removeSavedHousehold(householdId);
+    onNavigate("/");
+  }
+
+  async function handleDeleteHousehold() {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await deleteHousehold(householdId, token);
+      removeSavedHousehold(householdId);
+      onNavigate("/");
+    } catch (err) {
+      if (err.status === 404) {
+        removeSavedHousehold(householdId);
+        onNavigate("/");
+      } else {
+        setDeleteError(err.message || "Could not delete household.");
+      }
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -457,10 +532,23 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           ← Home
         </button>
         <div className="grow" />
+        <button type="button" onClick={() => setSettingsOpen(true)}>
+          Settings ({members.length}/8)
+        </button>
         <button type="button" onClick={() => loadSnapshot(token)}>
           Refresh
         </button>
       </div>
+
+      {snapshot.is_sample && (
+        <section className="card" style={{ background: "#e0f2fe", borderColor: "#7dd3fc" }}>
+          <span className="badge badge-sample">Fictional sample</span>
+          <p style={{ margin: "0.35rem 0 0", fontSize: "0.88rem" }}>
+            Disposable sample household with fictional Ali, Bilal, and Hina data. Changes here do
+            not affect anyone else.
+          </p>
+        </section>
+      )}
 
       <section className="card">
         <div className="row">
@@ -479,28 +567,35 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           </p>
         )}
 
-        <div style={{ marginTop: "0.85rem" }}>
+        <div className="row" style={{ marginTop: "0.85rem" }}>
           <button
             type="button"
-            onClick={() => {
-              setCopiedInvite(false);
-              setShowInvite((v) => !v);
-            }}
+            disabled={summaryBusy}
+            onClick={handleOpenSummary}
           >
-            {showInvite ? "Hide invite link" : "Share invite link"}
+            {summaryBusy ? "Refreshing summary..." : "Copy summary"}
           </button>
         </div>
 
-        {showInvite && (
-          <div className="card card-warn" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
-            <p style={{ marginTop: 0, fontSize: "0.9rem" }}>
-              Anyone with this private link can view and edit this household.
-            </p>
-            <code className="wrap-code">{inviteUrl}</code>
-            <div className="row" style={{ marginTop: "0.6rem" }}>
-              <button type="button" onClick={handleCopyInvite}>
-                {copiedInvite ? "Copied link" : "Copy link"}
+        {summaryError && (
+          <div className="card card-warn" role="alert" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+            <p style={{ marginTop: 0, marginBottom: "0.5rem" }}>{summaryError}</p>
+            <div className="row">
+              <button type="button" onClick={handleOpenSummary}>
+                Retry
               </button>
+              {snapshot.whatsapp_summary && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSummaryError("");
+                    setSummaryStale(true);
+                    setSummaryOpen(true);
+                  }}
+                >
+                  View old cached preview
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -779,117 +874,6 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         </div>
       )}
 
-      <section className="card" aria-labelledby="members-heading">
-        <div className="row" style={{ marginBottom: "0.5rem" }}>
-          <h2 id="members-heading" className="grow" style={{ marginBottom: 0 }}>
-            Members ({members.length}/8 lifetime)
-          </h2>
-          <span className="badge">{activeCount} active</span>
-        </div>
-
-        {memberError && (
-          <p role="alert" className="error-text">
-            {memberError}
-          </p>
-        )}
-
-        <ul className="list-plain">
-          {members.map((member) => {
-            const isEditing = editingMemberId === member.id;
-            const isArchived = Boolean(member.archived_at);
-            return (
-              <li key={member.id} className="member-item">
-                {isEditing ? (
-                  <div className="row">
-                    <input
-                      type="text"
-                      maxLength={40}
-                      aria-label={`Rename ${member.display_name}`}
-                      value={editingName}
-                      onChange={(e) => setEditingName(e.target.value)}
-                      className="grow"
-                    />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={memberBusy}
-                      onClick={() => handleSaveRename(member.id)}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      disabled={memberBusy}
-                      onClick={() => {
-                        setEditingMemberId("");
-                        setEditingName("");
-                        setMemberError("");
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <div className="row">
-                    <div className="grow">
-                      <span style={{ fontWeight: 600 }}>{member.display_name}</span>{" "}
-                      <span className="muted">#{member.join_order}</span>{" "}
-                      {isArchived && <span className="badge">Archived</span>}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={memberBusy}
-                      onClick={() => {
-                        setMemberError("");
-                        setEditingMemberId(member.id);
-                        setEditingName(member.display_name);
-                      }}
-                    >
-                      Rename
-                    </button>
-                    <button
-                      type="button"
-                      className={isArchived ? "" : "btn-danger"}
-                      disabled={memberBusy}
-                      onClick={() => handleToggleArchive(member)}
-                    >
-                      {isArchived ? "Restore" : "Archive"}
-                    </button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-
-        {members.length < 8 ? (
-          <form
-            onSubmit={handleAddMember}
-            style={{ marginTop: "1rem", borderTop: "1px solid var(--border)", paddingTop: "0.85rem" }}
-          >
-            <label htmlFor="new-member-name">Add roommate</label>
-            <div className="row">
-              <input
-                id="new-member-name"
-                type="text"
-                maxLength={40}
-                value={newMemberName}
-                onChange={(e) => setNewMemberName(e.target.value)}
-                placeholder="e.g. Sana"
-                className="grow"
-              />
-              <button type="submit" className="btn-primary" disabled={memberBusy}>
-                Add
-              </button>
-            </div>
-          </form>
-        ) : (
-          <p className="muted" style={{ marginTop: "0.85rem", marginBottom: 0 }}>
-            8-member lifetime cap reached.
-          </p>
-        )}
-      </section>
-
       <div className="sticky-cta-bar">
         <button
           type="button"
@@ -1028,6 +1012,52 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
             setRepaymentFormOpen(false);
             setRepaymentSuggestion(null);
           }}
+        />
+      )}
+
+      {summaryOpen && (
+        <SummaryDialog
+          summaryText={snapshot.whatsapp_summary || ""}
+          snapshotPkt={snapshot.snapshot_pkt || ""}
+          isStale={summaryStale}
+          onClose={() => {
+            setSummaryOpen(false);
+            setSummaryStale(false);
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <HouseholdSettingsDialog
+          householdName={snapshot.name}
+          members={members}
+          activeCount={activeCount}
+          inviteUrl={inviteUrl}
+          memberBusy={memberBusy}
+          memberError={memberError}
+          newMemberName={newMemberName}
+          editingMemberId={editingMemberId}
+          editingName={editingName}
+          deleteBusy={deleteBusy}
+          deleteError={deleteError}
+          onNewMemberNameChange={setNewMemberName}
+          onAddMember={handleAddMember}
+          onStartRename={(member) => {
+            setMemberError("");
+            setEditingMemberId(member.id);
+            setEditingName(member.display_name);
+          }}
+          onEditingNameChange={setEditingName}
+          onSaveRename={handleSaveRename}
+          onCancelRename={() => {
+            setEditingMemberId("");
+            setEditingName("");
+            setMemberError("");
+          }}
+          onToggleArchive={handleToggleArchive}
+          onRemoveFromDevice={handleRemoveFromDevice}
+          onDeleteHousehold={handleDeleteHousehold}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
     </main>

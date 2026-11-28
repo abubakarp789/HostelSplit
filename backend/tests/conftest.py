@@ -19,17 +19,23 @@ class FakeSnapshot:
 
 
 class FakeTransaction:
-    """Minimal Firestore Transaction double recording atomic updates."""
+    """Minimal Firestore Transaction double recording atomic updates and deletes."""
 
     def __init__(self):
         self._updates: list[tuple[FakeDocRef, dict]] = []
+        self._deletes: list[FakeDocRef] = []
 
     def update(self, doc_ref: "FakeDocRef", fields: dict) -> None:
         self._updates.append((doc_ref, deepcopy(fields)))
 
+    def delete(self, doc_ref: "FakeDocRef") -> None:
+        self._deletes.append(doc_ref)
+
     def commit(self) -> None:
         for doc_ref, fields in self._updates:
             doc_ref._store[doc_ref._id].update(fields)
+        for doc_ref in self._deletes:
+            doc_ref._store.pop(doc_ref._id, None)
 
 
 class FakeDocRef:

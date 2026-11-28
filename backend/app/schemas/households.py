@@ -236,6 +236,8 @@ class HouseholdSnapshotResponse(BaseModel):
     suggested_transfers: list[TransferOut]
     total_expenses_paisa: int
     total_repayments_paisa: int
+    whatsapp_summary: str
+    snapshot_pkt: str
     created_at: datetime
     updated_at: datetime
     server_time_utc: datetime

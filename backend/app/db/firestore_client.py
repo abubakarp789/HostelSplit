@@ -13,6 +13,7 @@ from app.security.tokens import (
 )
 from app.services.ledger import net_balances, repayment_warning
 from app.services.split import split_equal
+from app.services.summary import PKT_TZ
 
 MAX_LIFETIME_MEMBERS = 8
 MAX_RETAINED_EXPENSES = 200
@@ -84,7 +85,12 @@ def _validate_expense_member_rules(
             raise ValidationError("Archived members cannot be newly added as participants.")
 
 
-def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, Any], str]:
+def create_household_doc(
+    name: str,
+    member_names: list[str],
+    *,
+    is_sample: bool = False,
+) -> tuple[dict[str, Any], str]:
     """Persist one household document with short IDs and return (document, raw_token)."""
     db = get_firestore_client()
     now = datetime.now(timezone.utc)
@@ -107,7 +113,7 @@ def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, 
         "id": household_id,
         "name": name,
         "token_hash": hash_token(raw_token),
-        "is_sample": False,
+        "is_sample": is_sample,
         "created_at": now,
         "updated_at": now,
         "members": members,
@@ -117,6 +123,37 @@ def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, 
 
     db.collection("households").document(household_id).create(doc)
     return doc, raw_token
+
+
+def create_sample_household_doc() -> tuple[dict[str, Any], str]:
+    """Create a fresh disposable sample household seeded through normal write paths."""
+    doc, raw_token = create_household_doc(
+        "Sample: Flat 4B",
+        ["Ali", "Bilal", "Hina"],
+        is_sample=True,
+    )
+    hid = doc["id"]
+    ali_id, bilal_id, hina_id = [m["id"] for m in doc["members"]]
+    today_pkt = datetime.now(PKT_TZ).date().isoformat()
+
+    add_expense_tx(hid, raw_token, "Groceries", ali_id, 300_000, today_pkt, [ali_id, bilal_id, hina_id])
+    add_expense_tx(hid, raw_token, "Internet", bilal_id, 120_000, today_pkt, [ali_id, bilal_id])
+    final_doc, _warnings = add_repayment_tx(hid, raw_token, hina_id, ali_id, 50_000, today_pkt)
+    return final_doc, raw_token
+
+
+def delete_household_tx(household_id: str, raw_token: str) -> None:
+    """Transactionally verify capability token and remove the household document."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> None:
+        snapshot = doc_ref.get(transaction=transaction)
+        _require_verified_household(snapshot, raw_token)
+        transaction.delete(doc_ref)
+
+    _txn(db.transaction())
 
 
 def check_firestore_health() -> None:

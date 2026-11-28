@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 
@@ -17,7 +17,9 @@ from app.db.firestore_client import (
     add_member_tx,
     add_repayment_tx,
     create_household_doc,
+    create_sample_household_doc,
     delete_expense_tx,
+    delete_household_tx,
     get_household_doc,
     update_expense_tx,
     update_member_tx,
@@ -98,6 +100,14 @@ def create_household(payload: CreateHouseholdRequest) -> CreateHouseholdResponse
     return CreateHouseholdResponse(**snapshot.model_dump(), token=raw_token)
 
 
+@router.post("/sample", response_model=CreateHouseholdResponse, status_code=status.HTTP_201_CREATED)
+def create_sample_household() -> CreateHouseholdResponse:
+    """Create a fresh disposable sample household seeded with the worked Ali/Bilal/Hina data."""
+    doc, raw_token = _handle_db_call(create_sample_household_doc)
+    snapshot = _to_snapshot(doc)
+    return CreateHouseholdResponse(**snapshot.model_dump(), token=raw_token)
+
+
 @router.get("/{household_id}", response_model=HouseholdSnapshotResponse)
 def get_household(
     household_id: str,
@@ -106,6 +116,16 @@ def get_household(
     """Return the computed household snapshot after constant-time token verification."""
     doc = _handle_db_call(get_household_doc, household_id, raw_token)
     return _to_snapshot(doc)
+
+
+@router.delete("/{household_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_household(
+    household_id: str,
+    raw_token: str = Depends(_require_bearer_token),
+) -> Response:
+    """Transactionally delete the household document after bearer token verification."""
+    _handle_db_call(delete_household_tx, household_id, raw_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

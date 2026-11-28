@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { checkHealth, createHousehold } from "../services/api";
+import { checkHealth, createHousehold, createSampleHousehold } from "../services/api";
 import {
   listSavedHouseholds,
   removeSavedHousehold,
@@ -12,9 +12,11 @@ export default function LandingScreen({ onNavigate }) {
   const [householdName, setHouseholdName] = useState("");
   const [members, setMembers] = useState(["", "", ""]);
   const [submitting, setSubmitting] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [sampleError, setSampleError] = useState("");
   const [error, setError] = useState("");
   const [created, setCreated] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState("idle");
 
   useEffect(() => {
     let active = true;
@@ -51,11 +53,31 @@ export default function LandingScreen({ onNavigate }) {
     setSavedHouseholds(listSavedHouseholds());
   }
 
+  async function handleTrySample() {
+    if (sampleBusy || submitting) return;
+    setSampleError("");
+    setSampleBusy(true);
+    try {
+      const body = await createSampleHousehold();
+      saveHouseholdLocally({
+        household_id: body.household_id,
+        name: body.name,
+        token: body.token,
+      });
+      setSavedHouseholds(listSavedHouseholds());
+      onNavigate(`/h/${body.household_id}`);
+    } catch (err) {
+      setSampleError(err.message || "Could not create sample household.");
+    } finally {
+      setSampleBusy(false);
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || sampleBusy) return;
     setError("");
-    setCopied(false);
+    setCopied("idle");
 
     const trimmedName = householdName.trim();
     const cleanedMembers = members.map((m) => m.trim()).filter(Boolean);
@@ -92,10 +114,13 @@ export default function LandingScreen({ onNavigate }) {
   async function handleCopyInvite() {
     if (!inviteUrl) return;
     try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        throw new Error("Clipboard unavailable");
+      }
       await navigator.clipboard.writeText(inviteUrl);
-      setCopied(true);
+      setCopied("copied");
     } catch {
-      setCopied(false);
+      setCopied("manual");
     }
   }
 
@@ -104,12 +129,34 @@ export default function LandingScreen({ onNavigate }) {
       <header style={{ marginBottom: "1rem" }}>
         <h1>HostelSplit</h1>
         <p className="muted" style={{ margin: "0.25rem 0" }}>
-          Shared roommate PKR expenses, explained. No money moves here.
+          Shared expense tracking; no money moves here.
         </p>
         <p className="muted" style={{ margin: 0 }}>
           <strong>Backend health:</strong> {health}
         </p>
       </header>
+
+      <section className="card" aria-labelledby="sample-household-heading">
+        <h2 id="sample-household-heading" style={{ fontSize: "1.05rem", marginBottom: "0.35rem" }}>
+          Explore with sample data
+        </h2>
+        <p className="muted" style={{ marginTop: 0, fontSize: "0.88rem" }}>
+          Creates a separate disposable fictional Ali, Bilal, and Hina household so you can try
+          splits, explanations, repayments, and summary export safely.
+        </p>
+        {sampleError && (
+          <p role="alert" className="error-text">
+            {sampleError}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={sampleBusy || submitting}
+          onClick={handleTrySample}
+        >
+          {sampleBusy ? "Creating sample..." : "Try a sample household"}
+        </button>
+      </section>
 
       <section className="card" aria-labelledby="saved-households-heading">
         <h2 id="saved-households-heading">Households on this device</h2>
@@ -152,12 +199,14 @@ export default function LandingScreen({ onNavigate }) {
         <section className="card card-success" aria-live="polite">
           <h2>Household created — save your link</h2>
           <p>
-            Anyone with this private link can view and edit <strong>{created.name}</strong>.
+            Anyone with your private link can view and edit <strong>{created.name}</strong>. Your
+            browser saves this link in localStorage for convenience (not a secure vault). Save it
+            outside one browser — there is no account recovery if lost.
           </p>
           <code className="wrap-code">{inviteUrl}</code>
           <div className="row" style={{ marginTop: "0.75rem" }}>
             <button type="button" onClick={handleCopyInvite}>
-              {copied ? "Copied link" : "Copy invite link"}
+              {copied === "copied" ? "Copied link" : "Copy invite link"}
             </button>
             <button
               type="button"
@@ -167,13 +216,20 @@ export default function LandingScreen({ onNavigate }) {
               Open dashboard
             </button>
           </div>
+          {copied === "manual" && (
+            <p className="muted" style={{ marginBottom: 0, marginTop: "0.45rem", fontSize: "0.84rem" }}>
+              Clipboard unavailable — select and copy the invite link above manually.
+            </p>
+          )}
         </section>
       )}
 
       <section className="card" aria-labelledby="create-household-heading">
         <h2 id="create-household-heading">Create Household</h2>
         <p className="muted">
-          Anyone with your private link can view and edit this household. Use nicknames; do not enter bank details.
+          Anyone with your private link can view and edit this household. Your browser saves the link
+          in localStorage for convenience (not a secure vault), and there is no recovery if lost.
+          Use nicknames; do not enter bank details.
         </p>
 
         <form onSubmit={handleSubmit}>

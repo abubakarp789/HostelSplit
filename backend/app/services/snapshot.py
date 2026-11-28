@@ -3,6 +3,7 @@ from typing import Any
 
 from app.services.ledger import member_breakdown, net_balances, timestamp_sort_key
 from app.services.settlement import greedy_transfers
+from app.services.summary import build_whatsapp_summary, format_pkt_timestamp
 
 
 def build_snapshot(household_doc: dict[str, Any], now_utc: datetime) -> dict[str, Any]:
@@ -26,6 +27,15 @@ def build_snapshot(household_doc: dict[str, Any], now_utc: datetime) -> dict[str
         for m in ordered_members
     }
     transfers = greedy_transfers(ordered_members, balances)
+    whatsapp_summary = build_whatsapp_summary(
+        household_doc["name"],
+        ordered_members,
+        active_expenses,
+        active_repayments,
+        balances,
+        transfers,
+        now_utc,
+    )
 
     return {
         "household_id": household_doc["id"],
@@ -39,6 +49,8 @@ def build_snapshot(household_doc: dict[str, Any], now_utc: datetime) -> dict[str
         "suggested_transfers": transfers,
         "total_expenses_paisa": sum(int(e["amount_paisa"]) for e in active_expenses),
         "total_repayments_paisa": sum(int(r["amount_paisa"]) for r in active_repayments),
+        "whatsapp_summary": whatsapp_summary,
+        "snapshot_pkt": format_pkt_timestamp(now_utc),
         "created_at": household_doc["created_at"],
         "updated_at": household_doc.get("updated_at", household_doc["created_at"]),
         "server_time_utc": now_utc,
