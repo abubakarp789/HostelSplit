@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatPkr, parseAmountToPaisa, splitEqual } from "../src/utils/money.js";
+import { formatPkr, parseAmountToPaisa, repaymentWarning, splitEqual } from "../src/utils/money.js";
 
 const MEMBERS = [
   { id: "m1", display_name: "Ali", join_order: 1 },
@@ -46,4 +46,13 @@ test("rejects 100.001 and invalid decimal formats", () => {
   for (const bad of ["100.001", "0", "0.00", "-10", "1e4", "1,000", "NaN", "1000000.01", ""]) {
     assert.throws(() => parseAmountToPaisa(bad), `Expected rejection for "${bad}"`);
   }
+});
+
+test("repaymentWarning flags overpayment and reverse direction cleanly", () => {
+  const balances = { m1: 140_000, m2: -40_000, m3: -100_000 };
+  assert.deepEqual(repaymentWarning("m3", "m1", 50_000, balances), []);
+  const over = repaymentWarning("m3", "m1", 150_000, balances);
+  assert.equal(over.length, 2);
+  const reverse = repaymentWarning("m1", "m3", 10_000, balances);
+  assert.equal(reverse.length, 2);
 });

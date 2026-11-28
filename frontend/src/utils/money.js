@@ -62,6 +62,42 @@ export function formatBalanceLabel(paisa) {
 }
 
 /**
+ * Format signed paisa with explicit + / − sign (or PKR 0).
+ */
+export function formatSignedPkr(paisa) {
+  if (paisa > 0) return `+${formatPkr(paisa)}`;
+  return formatPkr(paisa);
+}
+
+/**
+ * Mirror backend non-blocking repayment warnings for live dialog feedback.
+ */
+export function repaymentWarning(senderId, recipientId, amountPaisa, balances) {
+  if (!senderId || !recipientId || senderId === recipientId) return [];
+  if (!Number.isInteger(amountPaisa) || amountPaisa < 1 || amountPaisa > MAX_AMOUNT_PAISA) return [];
+
+  const warnings = [];
+  const senderBal = balances?.[senderId] ?? 0;
+  const recipientBal = balances?.[recipientId] ?? 0;
+
+  if (senderBal >= 0) {
+    warnings.push("Sender does not currently owe anything; recording this will advance credit.");
+  } else if (amountPaisa > Math.abs(senderBal)) {
+    warnings.push(
+      `Amount exceeds what sender currently owes (${formatPkr(Math.abs(senderBal))}); remaining balance will shift.`
+    );
+  }
+
+  if (recipientBal <= 0) {
+    warnings.push("Recipient is not currently owed money; recording this may reverse balances.");
+  } else if (amountPaisa > recipientBal) {
+    warnings.push(`Amount exceeds what recipient is currently owed (${formatPkr(recipientBal)}).`);
+  }
+
+  return warnings;
+}
+
+/**
  * Mirror backend equal-split logic for live UI preview only (server remains authoritative).
  */
 export function splitEqual(amountPaisa, participantIds, members) {

@@ -11,10 +11,12 @@ from app.security.tokens import (
     hash_token,
     verify_token,
 )
+from app.services.ledger import net_balances, repayment_warning
 from app.services.split import split_equal
 
 MAX_LIFETIME_MEMBERS = 8
 MAX_RETAINED_EXPENSES = 200
+MAX_RETAINED_REPAYMENTS = 200
 
 
 class HouseholdNotFoundError(Exception):
@@ -27,6 +29,10 @@ class MemberNotFoundError(Exception):
 
 class ExpenseNotFoundError(Exception):
     """Raised when an active expense short ID does not exist inside the household."""
+
+
+class RepaymentNotFoundError(Exception):
+    """Raised when an active repayment short ID does not exist inside the household."""
 
 
 class ConflictError(Exception):
@@ -338,6 +344,88 @@ def delete_expense_tx(household_id: str, raw_token: str, expense_id: str) -> dic
 
         transaction.update(doc_ref, {"expenses": expenses, "updated_at": now})
         data["expenses"] = expenses
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
+
+
+def add_repayment_tx(
+    household_id: str,
+    raw_token: str,
+    sender_id: str,
+    recipient_id: str,
+    amount_paisa: int,
+    payment_date: str,
+) -> tuple[dict[str, Any], list[str]]:
+    """Transactionally record a repayment between two distinct household members with warning metadata."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> tuple[dict[str, Any], list[str]]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        members = list(data.get("members", []))
+        expenses = list(data.get("expenses", []))
+        repayments = list(data.get("repayments", []))
+
+        if len(repayments) >= MAX_RETAINED_REPAYMENTS:
+            raise ConflictError("Maximum 200 retained repayments reached.")
+
+        if sender_id == recipient_id:
+            raise ValidationError("Sender and recipient must be different members.")
+
+        member_ids = {m["id"] for m in members}
+        if sender_id not in member_ids or recipient_id not in member_ids:
+            raise ValidationError("Sender and recipient must belong to this household.")
+
+        current_balances = net_balances(members, expenses, repayments)
+        warnings = repayment_warning(sender_id, recipient_id, amount_paisa, current_balances)
+
+        now = datetime.now(timezone.utc)
+        repayments.append(
+            {
+                "id": generate_short_id(8),
+                "sender_id": sender_id,
+                "recipient_id": recipient_id,
+                "amount_paisa": amount_paisa,
+                "payment_date": payment_date,
+                "created_at": now,
+                "voided_at": None,
+            }
+        )
+        transaction.update(doc_ref, {"repayments": repayments, "updated_at": now})
+        data["repayments"] = repayments
+        data["updated_at"] = now
+        return data, warnings
+
+    return _txn(db.transaction())
+
+
+def void_repayment_tx(household_id: str, raw_token: str, repayment_id: str) -> dict[str, Any]:
+    """Transactionally void an active repayment by setting voided_at while retaining the record."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        repayments = [dict(r) for r in data.get("repayments", [])]
+
+        target = next(
+            (r for r in repayments if r.get("id") == repayment_id and r.get("voided_at") is None),
+            None,
+        )
+        if target is None:
+            raise RepaymentNotFoundError("Repayment not found.")
+
+        now = datetime.now(timezone.utc)
+        target["voided_at"] = now
+
+        transaction.update(doc_ref, {"repayments": repayments, "updated_at": now})
+        data["repayments"] = repayments
         data["updated_at"] = now
         return data
 

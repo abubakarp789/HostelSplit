@@ -140,6 +140,40 @@ class ExpenseWriteRequest(BaseModel):
         return cleaned
 
 
+class RepaymentCreateRequest(BaseModel):
+    """Validated input for recording a repayment between two distinct household members."""
+
+    sender_id: str = Field(..., min_length=1, max_length=32)
+    recipient_id: str = Field(..., min_length=1, max_length=32)
+    amount_paisa: StrictInt = Field(..., ge=1, le=MAX_AMOUNT_PAISA)
+    payment_date: str
+
+    @field_validator("sender_id")
+    @classmethod
+    def validate_sender_id(cls, value: str) -> str:
+        """Ensure sender_id is non-empty."""
+        return _clean_display_name(value, "Sender", 32)
+
+    @field_validator("recipient_id")
+    @classmethod
+    def validate_recipient_id(cls, value: str) -> str:
+        """Ensure recipient_id is non-empty."""
+        return _clean_display_name(value, "Recipient", 32)
+
+    @field_validator("payment_date")
+    @classmethod
+    def validate_payment_date(cls, value: str) -> str:
+        """Validate payment date against PKT bounds."""
+        return _validate_pkt_date_str(value)
+
+    @model_validator(mode="after")
+    def require_distinct_members(self) -> "RepaymentCreateRequest":
+        """Reject repayments where sender and recipient are the same member."""
+        if self.sender_id == self.recipient_id:
+            raise ValueError("Sender and recipient must be different members.")
+        return self
+
+
 class MemberOut(BaseModel):
     """Public member summary returned inside a household snapshot."""
 
@@ -169,6 +203,17 @@ class ExpenseOut(BaseModel):
     updated_at: datetime
 
 
+class RepaymentOut(BaseModel):
+    """Active repayment returned inside a household snapshot."""
+
+    id: str
+    sender_id: str
+    recipient_id: str
+    amount_paisa: int
+    payment_date: str
+    created_at: datetime
+
+
 class TransferOut(BaseModel):
     """Suggested transfer entry ordered by sender join_order."""
 
@@ -185,7 +230,7 @@ class HouseholdSnapshotResponse(BaseModel):
     is_sample: bool = False
     members: list[MemberOut]
     expenses: list[ExpenseOut]
-    repayments: list[dict[str, Any]]
+    repayments: list[RepaymentOut]
     balances: dict[str, int]
     member_breakdowns: dict[str, Any]
     suggested_transfers: list[TransferOut]
@@ -200,3 +245,9 @@ class CreateHouseholdResponse(HouseholdSnapshotResponse):
     """Creation response returning the raw capability token once."""
 
     token: str
+
+
+class RepaymentCreateResponse(HouseholdSnapshotResponse):
+    """Repayment creation response including non-blocking warning metadata."""
+
+    warnings: list[str] = Field(default_factory=list)

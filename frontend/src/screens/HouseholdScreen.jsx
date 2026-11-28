@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ExpenseDialog from "../components/ExpenseDialog";
+import MemberBreakdownDialog from "../components/MemberBreakdownDialog";
+import RepaymentDialog from "../components/RepaymentDialog";
 import {
   addExpense,
   addMember,
   deleteExpense,
   getHousehold,
+  recordRepayment,
   updateExpense,
   updateMember,
+  voidRepayment,
 } from "../services/api";
 import {
   getSavedToken,
@@ -47,6 +51,15 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState("");
   const [expenseBusy, setExpenseBusy] = useState(false);
   const [expenseActionError, setExpenseActionError] = useState("");
+
+  // Breakdown & Repayment dialogs state
+  const [breakdownMemberId, setBreakdownMemberId] = useState("");
+  const [repaymentFormOpen, setRepaymentFormOpen] = useState(false);
+  const [repaymentSuggestion, setRepaymentSuggestion] = useState(null);
+  const [repaymentBusy, setRepaymentBusy] = useState(false);
+  const [repaymentWarnings, setRepaymentWarnings] = useState([]);
+  const [repaymentActionError, setRepaymentActionError] = useState("");
+  const [confirmVoidRepaymentId, setConfirmVoidRepaymentId] = useState("");
 
   const loadSnapshot = useCallback(
     async (activeToken, isCancelled = () => false) => {
@@ -105,6 +118,12 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     setEditingExpense(null);
     setDetailExpenseId("");
     setConfirmDeleteId("");
+    setBreakdownMemberId("");
+    setRepaymentFormOpen(false);
+    setRepaymentSuggestion(null);
+    setRepaymentWarnings([]);
+    setRepaymentActionError("");
+    setConfirmVoidRepaymentId("");
 
     if (stored) {
       setStatus("loading");
@@ -122,7 +141,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     if (!token || status !== "ready") return undefined;
 
     function refreshIfIdle() {
-      if (expenseFormOpen || expenseBusy || memberBusy) return;
+      if (expenseFormOpen || expenseBusy || memberBusy || repaymentFormOpen || repaymentBusy) return;
       loadSnapshot(token);
     }
 
@@ -138,7 +157,16 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       window.removeEventListener("focus", refreshIfIdle);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [token, status, expenseFormOpen, expenseBusy, memberBusy, loadSnapshot]);
+  }, [
+    token,
+    status,
+    expenseFormOpen,
+    expenseBusy,
+    memberBusy,
+    repaymentFormOpen,
+    repaymentBusy,
+    loadSnapshot,
+  ]);
 
   async function handlePasteSubmit(event) {
     event.preventDefault();
@@ -267,6 +295,39 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     }
   }
 
+  async function handleConfirmRepayment(payload) {
+    setRepaymentBusy(true);
+    setRepaymentActionError("");
+    try {
+      const updated = await recordRepayment(householdId, token, payload);
+      const { warnings = [], ...nextSnapshot } = updated;
+      setSnapshot(nextSnapshot);
+      setRepaymentWarnings(warnings);
+      setLastRefreshed(new Date().toLocaleTimeString());
+      setRepaymentFormOpen(false);
+      setRepaymentSuggestion(null);
+    } finally {
+      setRepaymentBusy(false);
+    }
+  }
+
+  async function handleConfirmVoidRepayment(repaymentId) {
+    if (repaymentBusy) return;
+    setRepaymentBusy(true);
+    setRepaymentActionError("");
+    try {
+      const updated = await voidRepayment(householdId, token, repaymentId);
+      setSnapshot(updated);
+      setRepaymentWarnings([]);
+      setConfirmVoidRepaymentId("");
+      setLastRefreshed(new Date().toLocaleTimeString());
+    } catch (err) {
+      setRepaymentActionError(err.message || "Could not void repayment.");
+    } finally {
+      setRepaymentBusy(false);
+    }
+  }
+
   const inviteUrl = token ? `${window.location.origin}/h/${householdId}#token=${token}` : "";
 
   async function handleCopyInvite() {
@@ -379,10 +440,15 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
 
   const members = snapshot?.members || [];
   const expenses = snapshot?.expenses || [];
+  const repayments = snapshot?.repayments || [];
   const balances = snapshot?.balances || {};
+  const memberBreakdowns = snapshot?.member_breakdowns || {};
+  const suggestedTransfers = snapshot?.suggested_transfers || [];
   const memberById = new Map(members.map((m) => [m.id, m]));
   const activeCount = members.filter((m) => !m.archived_at).length;
   const detailExpense = expenses.find((e) => e.id === detailExpenseId) || null;
+  const breakdownMember = memberById.get(breakdownMemberId) || null;
+  const breakdownData = breakdownMemberId ? memberBreakdowns[breakdownMemberId] || null : null;
 
   return (
     <main className="page page-with-sticky">
@@ -512,26 +578,205 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           )}
         </section>
       ) : (
-        <section className="card" role="tabpanel" aria-label="Balances">
-          <h2 style={{ marginBottom: "0.5rem" }}>Net balances</h2>
-          <p className="muted" style={{ marginTop: 0, fontSize: "0.86rem" }}>
-            Positive means gets back; negative means owes. Sum of all balances is PKR 0.
-          </p>
-          <ul className="list-plain">
-            {members.map((member) => {
-              const bal = balances[member.id] ?? 0;
-              return (
-                <li key={member.id} className="member-item row">
-                  <div className="grow">
-                    <strong>{member.display_name}</strong>{" "}
-                    {member.archived_at && <span className="badge">Archived</span>}
-                  </div>
-                  <span style={{ fontWeight: 600 }}>{formatBalanceLabel(bal)}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+        <div role="tabpanel" aria-label="Balances">
+          <section className="card">
+            <h2 style={{ marginBottom: "0.4rem" }}>Net balances</h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: "0.86rem" }}>
+              Tap a roommate to see &ldquo;Why do I owe this?&rdquo;. Sum of all balances is PKR 0.
+            </p>
+            <ul className="list-plain">
+              {members.map((member) => {
+                const bal = balances[member.id] ?? 0;
+                return (
+                  <li key={member.id} className="member-item">
+                    <button
+                      type="button"
+                      className="expense-card-btn"
+                      onClick={() => setBreakdownMemberId(member.id)}
+                    >
+                      <div className="row">
+                        <div className="grow" style={{ textAlign: "left" }}>
+                          <strong>{member.display_name}</strong>{" "}
+                          {member.archived_at && <span className="badge">Archived</span>}
+                        </div>
+                        <span style={{ fontWeight: 600 }}>{formatBalanceLabel(bal)}</span>
+                      </div>
+                      <div className="muted" style={{ textAlign: "left", fontSize: "0.82rem", marginTop: "0.15rem" }}>
+                        Tap for breakdown
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="card" aria-labelledby="suggested-transfers-heading">
+            <div className="row" style={{ marginBottom: "0.4rem" }}>
+              <h2 id="suggested-transfers-heading" className="grow" style={{ marginBottom: 0 }}>
+                Suggested transfers
+              </h2>
+              <button
+                type="button"
+                disabled={members.length < 2}
+                onClick={() => {
+                  setRepaymentSuggestion(null);
+                  setRepaymentFormOpen(true);
+                }}
+              >
+                Record a repayment
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 0, fontSize: "0.85rem" }}>
+              Ordered by sender join order. Suggestions net balances across the whole household and
+              can route between people who did not share an expense.
+            </p>
+
+            {repaymentWarnings.length > 0 && (
+              <div className="card card-warn" style={{ marginBottom: "0.75rem" }}>
+                <div className="row" style={{ marginBottom: "0.25rem" }}>
+                  <strong className="grow">Repayment recorded with note</strong>
+                  <button type="button" onClick={() => setRepaymentWarnings([])}>
+                    Dismiss
+                  </button>
+                </div>
+                <ul className="list-plain">
+                  {repaymentWarnings.map((w) => (
+                    <li key={w} style={{ fontSize: "0.86rem", padding: "0.1rem 0" }}>
+                      {w}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {suggestedTransfers.length === 0 ? (
+              <p className="muted" style={{ marginBottom: 0 }}>
+                <strong>All settled</strong> — everyone is even, no transfers needed.
+              </p>
+            ) : (
+              <ul className="list-plain">
+                {suggestedTransfers.map((transfer, idx) => {
+                  const senderName = memberById.get(transfer.sender_id)?.display_name || "Unknown";
+                  const recipientName =
+                    memberById.get(transfer.recipient_id)?.display_name || "Unknown";
+                  return (
+                    <li
+                      key={`${transfer.sender_id}-${transfer.recipient_id}-${idx}`}
+                      className="member-item"
+                    >
+                      <button
+                        type="button"
+                        className="expense-card-btn"
+                        onClick={() => {
+                          setRepaymentSuggestion(transfer);
+                          setRepaymentFormOpen(true);
+                        }}
+                      >
+                        <div className="row">
+                          <strong className="grow" style={{ textAlign: "left" }}>
+                            {senderName} → {recipientName}
+                          </strong>
+                          <strong>{formatPkr(transfer.amount_paisa)}</strong>
+                        </div>
+                        <div className="muted" style={{ textAlign: "left", fontSize: "0.82rem", marginTop: "0.15rem" }}>
+                          Tap to record this repayment (recorded only)
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="card" aria-labelledby="repayments-heading">
+            <div className="row" style={{ marginBottom: "0.4rem" }}>
+              <h2 id="repayments-heading" className="grow" style={{ marginBottom: 0 }}>
+                Recorded repayments ({repayments.length})
+              </h2>
+              <span className="muted">
+                Total {formatPkr(snapshot.total_repayments_paisa || 0)}
+              </span>
+            </div>
+            <p className="muted" style={{ marginTop: 0, fontSize: "0.85rem" }}>
+              Recorded only — no money moves. Void a mistake rather than editing it.
+            </p>
+
+            {repaymentActionError && (
+              <p role="alert" className="error-text">
+                {repaymentActionError}
+              </p>
+            )}
+
+            {repayments.length === 0 ? (
+              <p className="muted" style={{ marginBottom: 0 }}>
+                No repayments recorded yet.
+              </p>
+            ) : (
+              <ul className="list-plain">
+                {[...repayments].reverse().map((rep) => {
+                  const senderName = memberById.get(rep.sender_id)?.display_name || "Unknown";
+                  const recipientName = memberById.get(rep.recipient_id)?.display_name || "Unknown";
+                  const isConfirming = confirmVoidRepaymentId === rep.id;
+                  return (
+                    <li key={rep.id} className="member-item">
+                      <div className="row">
+                        <div className="grow">
+                          <strong>
+                            {senderName} → {recipientName}
+                          </strong>
+                          <div className="muted" style={{ fontSize: "0.84rem" }}>
+                            {rep.payment_date} · Recorded only
+                          </div>
+                        </div>
+                        <strong>{formatPkr(rep.amount_paisa)}</strong>
+                        {!isConfirming && (
+                          <button
+                            type="button"
+                            className="btn-danger"
+                            disabled={repaymentBusy}
+                            onClick={() => {
+                              setRepaymentActionError("");
+                              setConfirmVoidRepaymentId(rep.id);
+                            }}
+                          >
+                            Void
+                          </button>
+                        )}
+                      </div>
+
+                      {isConfirming && (
+                        <div className="card card-warn" style={{ marginTop: "0.6rem", marginBottom: 0 }}>
+                          <p style={{ marginTop: 0, marginBottom: "0.5rem", fontSize: "0.9rem" }}>
+                            Void this repayment? Its balance effect will be reversed immediately.
+                          </p>
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="btn-danger"
+                              disabled={repaymentBusy}
+                              onClick={() => handleConfirmVoidRepayment(rep.id)}
+                            >
+                              {repaymentBusy ? "Voiding..." : "Confirm void"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={repaymentBusy}
+                              onClick={() => setConfirmVoidRepaymentId("")}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
       )}
 
       <section className="card" aria-labelledby="members-heading">
@@ -659,6 +904,20 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         </button>
       </div>
 
+      {breakdownMember && breakdownData && !detailExpense && !expenseFormOpen && !repaymentFormOpen && (
+        <MemberBreakdownDialog
+          member={breakdownMember}
+          breakdown={breakdownData}
+          dashboardBalance={balances[breakdownMember.id] ?? 0}
+          onOpenExpense={(expenseId) => {
+            setConfirmDeleteId("");
+            setExpenseActionError("");
+            setDetailExpenseId(expenseId);
+          }}
+          onClose={() => setBreakdownMemberId("")}
+        />
+      )}
+
       {detailExpense && !expenseFormOpen && (
         <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
           <div className="dialog-panel page">
@@ -754,6 +1013,20 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           onCancel={() => {
             setExpenseFormOpen(false);
             setEditingExpense(null);
+          }}
+        />
+      )}
+
+      {repaymentFormOpen && (
+        <RepaymentDialog
+          members={members}
+          balances={balances}
+          initialSuggestion={repaymentSuggestion}
+          busy={repaymentBusy}
+          onConfirm={handleConfirmRepayment}
+          onCancel={() => {
+            setRepaymentFormOpen(false);
+            setRepaymentSuggestion(null);
           }}
         />
       )}

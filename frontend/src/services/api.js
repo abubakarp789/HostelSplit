@@ -86,3 +86,21 @@ export function deleteExpense(householdId, token, expenseId) {
     }
   );
 }
+
+export function recordRepayment(householdId, token, payload) {
+  return apiRequest(`/api/households/${encodeURIComponent(householdId)}/repayments`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+export function voidRepayment(householdId, token, repaymentId) {
+  return apiRequest(
+    `/api/households/${encodeURIComponent(householdId)}/repayments/${encodeURIComponent(repaymentId)}/void`,
+    {
+      method: "POST",
+      token,
+    }
+  );
+}

@@ -11,14 +11,17 @@ from app.db.firestore_client import (
     ExpenseNotFoundError,
     HouseholdNotFoundError,
     MemberNotFoundError,
+    RepaymentNotFoundError,
     ValidationError,
     add_expense_tx,
     add_member_tx,
+    add_repayment_tx,
     create_household_doc,
     delete_expense_tx,
     get_household_doc,
     update_expense_tx,
     update_member_tx,
+    void_repayment_tx,
 )
 from app.schemas.households import (
     AddMemberRequest,
@@ -26,6 +29,8 @@ from app.schemas.households import (
     CreateHouseholdResponse,
     ExpenseWriteRequest,
     HouseholdSnapshotResponse,
+    RepaymentCreateRequest,
+    RepaymentCreateResponse,
     UpdateMemberRequest,
 )
 from app.services.snapshot import build_snapshot
@@ -57,7 +62,12 @@ def _handle_db_call(fn, *args):
     """Execute a Firestore operation and map domain/infra errors to safe HTTP responses."""
     try:
         return fn(*args)
-    except (HouseholdNotFoundError, MemberNotFoundError, ExpenseNotFoundError) as exc:
+    except (
+        HouseholdNotFoundError,
+        MemberNotFoundError,
+        ExpenseNotFoundError,
+        RepaymentNotFoundError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=_UNAVAILABLE_DETAIL,
@@ -192,4 +202,42 @@ def delete_expense(
 ) -> HouseholdSnapshotResponse:
     """Transactionally soft-delete an expense."""
     doc = _handle_db_call(delete_expense_tx, household_id, raw_token, expense_id)
+    return _to_snapshot(doc)
+
+
+@router.post(
+    "/{household_id}/repayments",
+    response_model=RepaymentCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_repayment(
+    household_id: str,
+    payload: RepaymentCreateRequest,
+    raw_token: str = Depends(_require_bearer_token),
+) -> RepaymentCreateResponse:
+    """Transactionally record a repayment between two distinct household members."""
+    doc, warnings = _handle_db_call(
+        add_repayment_tx,
+        household_id,
+        raw_token,
+        payload.sender_id,
+        payload.recipient_id,
+        payload.amount_paisa,
+        payload.payment_date,
+    )
+    snapshot = _to_snapshot(doc)
+    return RepaymentCreateResponse(**snapshot.model_dump(), warnings=warnings)
+
+
+@router.post(
+    "/{household_id}/repayments/{repayment_id}/void",
+    response_model=HouseholdSnapshotResponse,
+)
+def void_repayment(
+    household_id: str,
+    repayment_id: str,
+    raw_token: str = Depends(_require_bearer_token),
+) -> HouseholdSnapshotResponse:
+    """Transactionally void a repayment while retaining its record."""
+    doc = _handle_db_call(void_repayment_tx, household_id, raw_token, repayment_id)
     return _to_snapshot(doc)
