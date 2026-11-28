@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import ExpenseDetailDialog from "../components/ExpenseDetailDialog";
 import ExpenseDialog from "../components/ExpenseDialog";
 import HouseholdSettingsDialog from "../components/HouseholdSettingsDialog";
 import MemberBreakdownDialog from "../components/MemberBreakdownDialog";
@@ -28,6 +29,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [snapshot, setSnapshot] = useState(null);
   const [status, setStatus] = useState(() => (getSavedToken(householdId) ? "loading" : "missing_token"));
   const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState("");
   const [activeTab, setActiveTab] = useState("expenses");
   const hasSnapshotRef = useRef(false);
@@ -80,6 +82,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         return;
       }
       setError("");
+      setRefreshing(true);
       if (!hasSnapshotRef.current) {
         setStatus("loading");
       }
@@ -107,6 +110,8 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           setError(err.message || "Could not refresh household.");
           if (!hasSnapshotRef.current) setStatus("error");
         }
+      } finally {
+        if (!isCancelled()) setRefreshing(false);
       }
     },
     [householdId]
@@ -485,7 +490,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   if (status === "loading" && !snapshot) {
     return (
       <main className="page">
-        <section className="card">
+        <section className="card" aria-live="polite">
           <p>Loading household...</p>
         </section>
       </main>
@@ -535,10 +540,23 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         <button type="button" onClick={() => setSettingsOpen(true)}>
           Settings ({members.length}/8)
         </button>
-        <button type="button" onClick={() => loadSnapshot(token)}>
-          Refresh
+        <button type="button" disabled={refreshing} onClick={() => loadSnapshot(token)}>
+          {refreshing ? "Refreshing..." : "Refresh"}
         </button>
       </div>
+
+      {error && (
+        <section className="card card-warn" role="alert" aria-live="assertive">
+          <strong>Offline or server unreachable — stale snapshot</strong>
+          <p className="muted" style={{ margin: "0.25rem 0 0.6rem", fontSize: "0.88rem" }}>
+            {error} Showing last loaded data{lastRefreshed ? ` (${lastRefreshed})` : ""}. Refresh
+            before making changes.
+          </p>
+          <button type="button" disabled={refreshing} onClick={() => loadSnapshot(token)}>
+            {refreshing ? "Retrying..." : "Retry refresh"}
+          </button>
+        </section>
+      )}
 
       {snapshot.is_sample && (
         <section className="card" style={{ background: "#e0f2fe", borderColor: "#7dd3fc" }}>
@@ -560,12 +578,6 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
             </div>
           </div>
         </div>
-
-        {error && (
-          <p role="alert" className="error-text" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
-            {error}
-          </p>
-        )}
 
         <div className="row" style={{ marginTop: "0.85rem" }}>
           <button
@@ -657,7 +669,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
                         <strong className="grow" style={{ textAlign: "left" }}>
                           {exp.title}
                         </strong>
-                        <strong>{formatPkr(exp.amount_paisa)}</strong>
+                        <strong className="amount-end">{formatPkr(exp.amount_paisa)}</strong>
                       </div>
                       <div className="muted" style={{ textAlign: "left", marginTop: "0.2rem" }}>
                         {exp.expense_date} · Paid by {payerName}
@@ -694,7 +706,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
                           <strong>{member.display_name}</strong>{" "}
                           {member.archived_at && <span className="badge">Archived</span>}
                         </div>
-                        <span style={{ fontWeight: 600 }}>{formatBalanceLabel(bal)}</span>
+                        <span className="amount-end" style={{ fontWeight: 600 }}>
+                          {formatBalanceLabel(bal)}
+                        </span>
                       </div>
                       <div className="muted" style={{ textAlign: "left", fontSize: "0.82rem", marginTop: "0.15rem" }}>
                         Tap for breakdown
@@ -772,7 +786,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
                           <strong className="grow" style={{ textAlign: "left" }}>
                             {senderName} → {recipientName}
                           </strong>
-                          <strong>{formatPkr(transfer.amount_paisa)}</strong>
+                          <strong className="amount-end">{formatPkr(transfer.amount_paisa)}</strong>
                         </div>
                         <div className="muted" style={{ textAlign: "left", fontSize: "0.82rem", marginTop: "0.15rem" }}>
                           Tap to record this repayment (recorded only)
@@ -825,7 +839,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
                             {rep.payment_date} · Recorded only
                           </div>
                         </div>
-                        <strong>{formatPkr(rep.amount_paisa)}</strong>
+                        <strong className="amount-end">{formatPkr(rep.amount_paisa)}</strong>
                         {!isConfirming && (
                           <button
                             type="button"
@@ -903,89 +917,21 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       )}
 
       {detailExpense && !expenseFormOpen && (
-        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
-          <div className="dialog-panel page">
-            <div className="row" style={{ marginBottom: "0.75rem" }}>
-              <h1 id="detail-title" className="grow" style={{ marginBottom: 0 }}>
-                {detailExpense.title}
-              </h1>
-              <button type="button" disabled={expenseBusy} onClick={() => setDetailExpenseId("")}>
-                Close
-              </button>
-            </div>
-
-            <section className="card">
-              <p>
-                <strong>Amount:</strong> {formatPkr(detailExpense.amount_paisa)}
-              </p>
-              <p>
-                <strong>Date:</strong> {detailExpense.expense_date}
-              </p>
-              <p>
-                <strong>Paid by:</strong> {memberById.get(detailExpense.payer_id)?.display_name || "Unknown"}
-              </p>
-
-              <h2 style={{ fontSize: "1rem", marginTop: "1rem" }}>Participant shares</h2>
-              <ul className="list-plain">
-                {detailExpense.shares.map((s) => (
-                  <li key={s.member_id} className="row" style={{ padding: "0.25rem 0" }}>
-                    <span className="grow">{memberById.get(s.member_id)?.display_name || "Unknown"}</span>
-                    <strong>{formatPkr(s.share_paisa)}</strong>
-                  </li>
-                ))}
-              </ul>
-
-              {expenseActionError && (
-                <p role="alert" className="error-text">
-                  {expenseActionError}
-                </p>
-              )}
-
-              {confirmDeleteId === detailExpense.id ? (
-                <div className="card card-warn" style={{ marginTop: "1rem", marginBottom: 0 }}>
-                  <p style={{ marginTop: 0 }}>
-                    Delete this expense? Balances will update immediately.
-                  </p>
-                  <div className="row">
-                    <button
-                      type="button"
-                      className="btn-danger"
-                      disabled={expenseBusy}
-                      onClick={() => handleConfirmDeleteExpense(detailExpense.id)}
-                    >
-                      {expenseBusy ? "Deleting..." : "Confirm delete"}
-                    </button>
-                    <button type="button" disabled={expenseBusy} onClick={() => setConfirmDeleteId("")}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="row" style={{ marginTop: "1rem" }}>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={expenseBusy}
-                    onClick={() => {
-                      setEditingExpense(detailExpense);
-                      setExpenseFormOpen(true);
-                    }}
-                  >
-                    Edit expense
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    disabled={expenseBusy}
-                    onClick={() => setConfirmDeleteId(detailExpense.id)}
-                  >
-                    Delete expense
-                  </button>
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
+        <ExpenseDetailDialog
+          expense={detailExpense}
+          memberById={memberById}
+          busy={expenseBusy}
+          actionError={expenseActionError}
+          confirmDelete={confirmDeleteId === detailExpense.id}
+          onEdit={() => {
+            setEditingExpense(detailExpense);
+            setExpenseFormOpen(true);
+          }}
+          onAskDelete={() => setConfirmDeleteId(detailExpense.id)}
+          onCancelDelete={() => setConfirmDeleteId("")}
+          onConfirmDelete={() => handleConfirmDeleteExpense(detailExpense.id)}
+          onClose={() => setDetailExpenseId("")}
+        />
       )}
 
       {expenseFormOpen && (

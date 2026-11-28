@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import useDialogA11y from "../utils/useDialogA11y";
 import {
   paisaToInputString,
   parseAmountToPaisa,
@@ -14,6 +15,8 @@ export default function RepaymentDialog({
   onConfirm,
   onCancel,
 }) {
+  const panelRef = useRef(null);
+  useDialogA11y(panelRef, onCancel, busy);
   const defaultSender = useMemo(() => {
     if (initialSuggestion?.sender_id) return initialSuggestion.sender_id;
     const debtor = members.find((m) => (balances?.[m.id] ?? 0) < 0);
@@ -90,7 +93,7 @@ export default function RepaymentDialog({
       aria-modal="true"
       aria-labelledby="repayment-dialog-title"
     >
-      <div className="dialog-panel page">
+      <div className="dialog-panel page" ref={panelRef} tabIndex={-1}>
         <div className="row" style={{ marginBottom: "0.75rem" }}>
           <h1 id="repayment-dialog-title" className="grow" style={{ marginBottom: 0 }}>
             Record repayment

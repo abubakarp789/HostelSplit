@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import useDialogA11y from "../utils/useDialogA11y";
 import { formatBalanceLabel, formatPkr, formatSignedPkr } from "../utils/money";
 
 export default function MemberBreakdownDialog({
@@ -7,6 +9,9 @@ export default function MemberBreakdownDialog({
   onOpenExpense,
   onClose,
 }) {
+  const panelRef = useRef(null);
+  useDialogA11y(panelRef, onClose, false);
+
   if (!member || !breakdown) return null;
 
   const items = breakdown.items || [];
@@ -19,7 +24,7 @@ export default function MemberBreakdownDialog({
       aria-modal="true"
       aria-labelledby="breakdown-dialog-title"
     >
-      <div className="dialog-panel page">
+      <div className="dialog-panel page" ref={panelRef} tabIndex={-1}>
         <div className="row" style={{ marginBottom: "0.75rem" }}>
           <div className="grow">
             <h1 id="breakdown-dialog-title" style={{ marginBottom: "0.15rem" }}>
@@ -53,19 +58,19 @@ export default function MemberBreakdownDialog({
           <ul className="list-plain">
             <li className="row" style={{ padding: "0.25rem 0" }}>
               <span className="grow">Expenses paid</span>
-              <strong>+{formatPkr(breakdown.paid_paisa)}</strong>
+              <strong className="amount-end">+{formatPkr(breakdown.paid_paisa)}</strong>
             </li>
             <li className="row" style={{ padding: "0.25rem 0" }}>
               <span className="grow">Assigned expense shares</span>
-              <strong>−{formatPkr(breakdown.share_paisa)}</strong>
+              <strong className="amount-end">−{formatPkr(breakdown.share_paisa)}</strong>
             </li>
             <li className="row" style={{ padding: "0.25rem 0" }}>
               <span className="grow">Repayments sent</span>
-              <strong>+{formatPkr(breakdown.sent_paisa)}</strong>
+              <strong className="amount-end">+{formatPkr(breakdown.sent_paisa)}</strong>
             </li>
             <li className="row" style={{ padding: "0.25rem 0" }}>
               <span className="grow">Repayments received</span>
-              <strong>−{formatPkr(breakdown.received_paisa)}</strong>
+              <strong className="amount-end">−{formatPkr(breakdown.received_paisa)}</strong>
             </li>
             <li
               className="row"
@@ -76,7 +81,7 @@ export default function MemberBreakdownDialog({
               }}
             >
               <strong className="grow">Resulting net (paid − shares + sent − received)</strong>
-              <strong>{formatBalanceLabel(netPaisa)}</strong>
+              <strong className="amount-end">{formatBalanceLabel(netPaisa)}</strong>
             </li>
           </ul>
         </section>

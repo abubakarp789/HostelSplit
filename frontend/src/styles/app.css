@@ -24,6 +24,7 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .page {
@@ -73,6 +74,8 @@ input[type="text"],
 input[type="date"],
 select {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 44px;
   padding: 0.55rem 0.7rem;
   border: 1px solid #9aa4b2;
@@ -107,8 +110,7 @@ input[type="checkbox"] {
   margin: 0 0 0.9rem;
 }
 
-button,
-.btn-link {
+button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -128,7 +130,7 @@ button,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-.btn-link:focus-visible {
+textarea:focus-visible {
   outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
@@ -173,9 +175,10 @@ button:disabled {
 .expense-card-btn {
   display: block;
   width: 100%;
+  min-height: 44px;
   text-align: left;
   border: 0;
-  padding: 0.25rem 0;
+  padding: 0.4rem 0.25rem;
   background: transparent;
   font-weight: 400;
 }
@@ -194,10 +197,19 @@ button:disabled {
   z-index: 50;
   background: var(--bg);
   overflow-y: auto;
+  scroll-padding-bottom: 5rem;
 }
 
 .dialog-panel {
   min-height: 100%;
+  padding-bottom: 5rem;
+}
+
+.amount-end {
+  flex-shrink: 0;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .row {
@@ -225,6 +237,11 @@ button:disabled {
 
 .error-text {
   color: var(--danger);
+  font-weight: 600;
+}
+
+.success-text {
+  color: var(--success-border);
   font-weight: 600;
 }
 
@@ -275,11 +292,6 @@ button:disabled {
   font-size: 0.88rem;
   line-height: 1.45;
   resize: vertical;
-}
-
-.summary-textarea:focus-visible {
-  outline: 3px solid #2563eb;
-  outline-offset: 2px;
 }
 
 .badge-sample {

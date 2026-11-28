@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import useDialogA11y from "../utils/useDialogA11y";
 import {
   formatPkr,
   paisaToInputString,
@@ -8,6 +9,8 @@ import {
 } from "../utils/money";
 
 export default function ExpenseDialog({ members, expense, busy, onSave, onCancel }) {
+  const panelRef = useRef(null);
+  useDialogA11y(panelRef, onCancel, busy);
   const activeMembers = useMemo(
     () => members.filter((m) => !m.archived_at),
     [members]
@@ -118,7 +121,7 @@ export default function ExpenseDialog({ members, expense, busy, onSave, onCancel
 
   return (
     <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="expense-dialog-title">
-      <div className="dialog-panel page">
+      <div className="dialog-panel page" ref={panelRef} tabIndex={-1}>
         <div className="row" style={{ marginBottom: "0.75rem" }}>
           <h1 id="expense-dialog-title" className="grow" style={{ marginBottom: 0 }}>
             {expense ? "Edit expense" : "Add expense"}
@@ -212,7 +215,7 @@ export default function ExpenseDialog({ members, expense, busy, onSave, onCancel
                   {preview.shares.map((share) => (
                     <li key={share.member_id} className="row" style={{ padding: "0.2rem 0" }}>
                       <span className="grow">{share.display_name}</span>
-                      <strong>{formatPkr(share.share_paisa)}</strong>
+                      <strong className="amount-end">{formatPkr(share.share_paisa)}</strong>
                     </li>
                   ))}
                 </ul>

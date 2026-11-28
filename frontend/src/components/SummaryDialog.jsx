@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
+import useDialogA11y from "../utils/useDialogA11y";
 
 export default function SummaryDialog({ summaryText, snapshotPkt, isStale, onClose }) {
+  const panelRef = useRef(null);
   const textareaRef = useRef(null);
   const [copyStatus, setCopyStatus] = useState("idle");
+  useDialogA11y(panelRef, onClose, false);
 
   async function handleCopy() {
     if (!summaryText) return;
@@ -34,7 +37,7 @@ export default function SummaryDialog({ summaryText, snapshotPkt, isStale, onClo
       aria-modal="true"
       aria-labelledby="summary-dialog-title"
     >
-      <div className="dialog-panel page">
+      <div className="dialog-panel page" ref={panelRef} tabIndex={-1}>
         <div className="row" style={{ marginBottom: "0.75rem" }}>
           <div className="grow">
             <h1 id="summary-dialog-title" style={{ marginBottom: "0.15rem" }}>
@@ -75,7 +78,7 @@ export default function SummaryDialog({ summaryText, snapshotPkt, isStale, onClo
           </div>
 
           {copyStatus === "copied" && (
-            <p className="muted" style={{ marginBottom: 0, marginTop: "0.5rem", color: "#2e7d32" }}>
+            <p role="status" className="success-text" style={{ marginBottom: 0, marginTop: "0.5rem", fontSize: "0.9rem" }}>
               Copied to clipboard. Paste it into your chat draft.
             </p>
           )}

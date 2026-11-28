@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import useDialogA11y from "../utils/useDialogA11y";
 
 export default function HouseholdSettingsDialog({
   householdName,
@@ -23,9 +24,11 @@ export default function HouseholdSettingsDialog({
   onDeleteHousehold,
   onClose,
 }) {
+  const panelRef = useRef(null);
   const [showInvite, setShowInvite] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState("idle");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  useDialogA11y(panelRef, onClose, deleteBusy || memberBusy);
 
   async function handleCopyInvite() {
     if (!inviteUrl) return;
@@ -47,7 +50,7 @@ export default function HouseholdSettingsDialog({
       aria-modal="true"
       aria-labelledby="settings-dialog-title"
     >
-      <div className="dialog-panel page">
+      <div className="dialog-panel page" ref={panelRef} tabIndex={-1}>
         <div className="row" style={{ marginBottom: "0.75rem" }}>
           <div className="grow">
             <h1 id="settings-dialog-title" style={{ marginBottom: "0.15rem" }}>
