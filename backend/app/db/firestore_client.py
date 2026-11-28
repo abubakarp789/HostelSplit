@@ -82,7 +82,7 @@ def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, 
 def check_firestore_health() -> None:
     """Perform one cheap read of a nonexistent document to verify Firestore reachability."""
     db = get_firestore_client()
-    db.collection("households").document("__healthcheck__").get()
+    db.collection("households").document("healthcheck-probe").get()
 
 
 def get_household_doc(household_id: str, raw_token: str) -> dict[str, Any]:

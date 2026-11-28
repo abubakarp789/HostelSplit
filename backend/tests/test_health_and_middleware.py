@@ -18,7 +18,7 @@ def test_health_ok_and_cache_headers():
         assert res.headers["Referrer-Policy"] == "no-referrer"
         assert res.headers["X-Frame-Options"] == "DENY"
         mock_db.collection.assert_called_once_with("households")
-        mock_db.collection.return_value.document.assert_called_once_with("__healthcheck__")
+        mock_db.collection.return_value.document.assert_called_once_with("healthcheck-probe")
         mock_db.collection.return_value.document.return_value.get.assert_called_once_with()
 
 
