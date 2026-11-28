@@ -1,46 +1,142 @@
+from datetime import datetime, timezone
 import logging
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 
-from app.db.firestore_client import create_household_doc
+from app.db.firestore_client import (
+    ConflictError,
+    HouseholdNotFoundError,
+    MemberNotFoundError,
+    add_member_tx,
+    create_household_doc,
+    get_household_doc,
+    update_member_tx,
+)
 from app.schemas.households import (
+    AddMemberRequest,
     CreateHouseholdRequest,
     CreateHouseholdResponse,
+    HouseholdSnapshotResponse,
     MemberOut,
+    UpdateMemberRequest,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/households", tags=["households"])
 
+_UNAVAILABLE_DETAIL = "Household unavailable."
 
-@router.post("", response_model=CreateHouseholdResponse, status_code=status.HTTP_201_CREATED)
-def create_household(payload: CreateHouseholdRequest) -> CreateHouseholdResponse:
-    """Create a household document in Firestore and return its raw token once."""
+
+def _require_bearer_token(authorization: str | None = Header(default=None)) -> str:
+    """Extract bearer token or fail with neutral 404 to prevent household enumeration."""
+    if not authorization:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_UNAVAILABLE_DETAIL)
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_UNAVAILABLE_DETAIL)
+    return token.strip()
+
+
+def _members_out(raw_members: list[dict[str, Any]]) -> list[MemberOut]:
+    """Serialize members sorted by immutable join_order."""
+    ordered = sorted(raw_members, key=lambda m: int(m.get("join_order", 0)))
+    return [
+        MemberOut(
+            id=m["id"],
+            display_name=m["display_name"],
+            join_order=m["join_order"],
+            archived_at=m.get("archived_at"),
+        )
+        for m in ordered
+    ]
+
+
+def _to_snapshot(doc: dict[str, Any]) -> HouseholdSnapshotResponse:
+    """Build a HouseholdSnapshotResponse from a verified Firestore document."""
+    return HouseholdSnapshotResponse(
+        household_id=doc["id"],
+        name=doc["name"],
+        is_sample=bool(doc.get("is_sample", False)),
+        members=_members_out(doc.get("members", [])),
+        created_at=doc["created_at"],
+        updated_at=doc.get("updated_at", doc["created_at"]),
+        server_time=datetime.now(timezone.utc),
+    )
+
+
+def _handle_db_call(fn, *args):
+    """Execute a Firestore operation and map domain/infra errors to safe HTTP responses."""
     try:
-        doc, raw_token = create_household_doc(payload.name, payload.member_names)
+        return fn(*args)
+    except (HouseholdNotFoundError, MemberNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=_UNAVAILABLE_DETAIL,
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
-        logger.warning("Firestore unavailable on household create: %s", type(exc).__name__)
+        logger.warning("Firestore unavailable: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database temporarily unavailable. Please try again.",
         ) from exc
 
-    return CreateHouseholdResponse(
-        household_id=doc["id"],
-        token=raw_token,
-        name=doc["name"],
-        is_sample=doc["is_sample"],
-        members=[
-            MemberOut(
-                id=m["id"],
-                display_name=m["display_name"],
-                join_order=m["join_order"],
-                archived_at=m["archived_at"],
-            )
-            for m in doc["members"]
-        ],
-        created_at=doc["created_at"],
+
+@router.post("", response_model=CreateHouseholdResponse, status_code=status.HTTP_201_CREATED)
+def create_household(payload: CreateHouseholdRequest) -> CreateHouseholdResponse:
+    """Create a household document in Firestore and return its raw token once."""
+    doc, raw_token = _handle_db_call(create_household_doc, payload.name, payload.member_names)
+    snapshot = _to_snapshot(doc)
+    return CreateHouseholdResponse(**snapshot.model_dump(), token=raw_token)
+
+
+@router.get("/{household_id}", response_model=HouseholdSnapshotResponse)
+def get_household(
+    household_id: str,
+    raw_token: str = Depends(_require_bearer_token),
+) -> HouseholdSnapshotResponse:
+    """Return the household and its members after constant-time token verification."""
+    doc = _handle_db_call(get_household_doc, household_id, raw_token)
+    return _to_snapshot(doc)
+
+
+@router.post(
+    "/{household_id}/members",
+    response_model=HouseholdSnapshotResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_member(
+    household_id: str,
+    payload: AddMemberRequest,
+    raw_token: str = Depends(_require_bearer_token),
+) -> HouseholdSnapshotResponse:
+    """Transactionally add a member up to the 8-member lifetime cap."""
+    doc = _handle_db_call(add_member_tx, household_id, raw_token, payload.display_name)
+    return _to_snapshot(doc)
+
+
+@router.patch("/{household_id}/members/{member_id}", response_model=HouseholdSnapshotResponse)
+def update_member(
+    household_id: str,
+    member_id: str,
+    payload: UpdateMemberRequest,
+    raw_token: str = Depends(_require_bearer_token),
+) -> HouseholdSnapshotResponse:
+    """Transactionally rename or archive/restore a member in the same household."""
+    doc = _handle_db_call(
+        update_member_tx,
+        household_id,
+        raw_token,
+        member_id,
+        payload.display_name,
+        payload.archived,
     )
+    return _to_snapshot(doc)

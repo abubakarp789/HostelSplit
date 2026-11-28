@@ -1,24 +1,47 @@
+import logging
 import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import GoogleAuthError
 
+from app.db.firestore_client import check_firestore_health
 from app.routes.households import router as households_router
+
+logger = logging.getLogger(__name__)
+
+MAX_MUTATION_BYTES = 16 * 1024
 
 app = FastAPI(title="HostelSplit API")
 app.include_router(households_router)
 
 
-@app.middleware("http")
-async def add_api_cache_headers(request: Request, call_next) -> Response:
-    """Prevent caching on /api/* responses and restrict referrer leakage."""
-    response = await call_next(request)
-    if request.url.path.startswith("/api/"):
+def _apply_security_headers(response: Response, path: str) -> Response:
+    """Attach consistent cache and framing headers to all responses."""
+    if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("X-Frame-Options", "DENY")
     return response
+
+
+@app.middleware("http")
+async def add_security_and_size_guards(request: Request, call_next) -> Response:
+    """Enforce mutation payload limits, no-store on /api/*, and safe headers."""
+    if request.url.path.startswith("/api/") and request.method in {"POST", "PATCH", "PUT"}:
+        body = await request.body()
+        if len(body) > MAX_MUTATION_BYTES:
+            response = JSONResponse(
+                status_code=422,
+                content={"detail": "Request payload too large."},
+            )
+            return _apply_security_headers(response, request.url.path)
+
+    response = await call_next(request)
+    return _apply_security_headers(response, request.url.path)
 
 
 def _resolve_static_dir() -> Path | None:
@@ -37,7 +60,15 @@ def _resolve_static_dir() -> Path | None:
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    """Return generic liveness status without exposing credentials."""
+    """Verify Firestore reachability with one cheap read and return status."""
+    try:
+        check_firestore_health()
+    except (GoogleAPIError, GoogleAuthError, OSError) as exc:
+        logger.warning("Health probe failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Service temporarily unavailable.",
+        ) from exc
     return {"status": "ok"}
 
 

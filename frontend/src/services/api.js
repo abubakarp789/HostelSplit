@@ -1,0 +1,59 @@
+function extractErrorMessage(body, status) {
+  if (typeof body?.detail === "string") return body.detail;
+  if (Array.isArray(body?.detail) && body.detail[0]?.msg) return body.detail[0].msg;
+  return `Request failed (HTTP ${status})`;
+}
+
+async function apiRequest(path, { method = "GET", token = "", body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  const res = await fetch(path, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(extractErrorMessage(data, res.status));
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}
+
+export function checkHealth() {
+  return apiRequest("/api/health");
+}
+
+export function createHousehold(name, memberNames) {
+  return apiRequest("/api/households", {
+    method: "POST",
+    body: { name, member_names: memberNames },
+  });
+}
+
+export function getHousehold(householdId, token) {
+  return apiRequest(`/api/households/${encodeURIComponent(householdId)}`, { token });
+}
+
+export function addMember(householdId, token, displayName) {
+  return apiRequest(`/api/households/${encodeURIComponent(householdId)}/members`, {
+    method: "POST",
+    token,
+    body: { display_name: displayName },
+  });
+}
+
+export function updateMember(householdId, token, memberId, patch) {
+  return apiRequest(
+    `/api/households/${encodeURIComponent(householdId)}/members/${encodeURIComponent(memberId)}`,
+    {
+      method: "PATCH",
+      token,
+      body: patch,
+    }
+  );
+}

@@ -9,7 +9,22 @@ from app.security.tokens import (
     generate_capability_token,
     generate_short_id,
     hash_token,
+    verify_token,
 )
+
+MAX_LIFETIME_MEMBERS = 8
+
+
+class HouseholdNotFoundError(Exception):
+    """Raised when a household is missing or capability verification fails."""
+
+
+class MemberNotFoundError(Exception):
+    """Raised when a member short ID does not exist inside the household."""
+
+
+class ConflictError(Exception):
+    """Raised on duplicate names or prototype cap limits."""
 
 
 @lru_cache(maxsize=1)
@@ -17,6 +32,16 @@ def get_firestore_client() -> firestore.Client:
     """Return a client for the (default) Firestore database using ADC / service identity."""
     project_id = os.getenv("GCP_PROJECT_ID") or None
     return firestore.Client(project=project_id, database="(default)")
+
+
+def _require_verified_household(snapshot: Any, raw_token: str) -> dict[str, Any]:
+    """Ensure snapshot exists and bearer token matches stored hash in constant time."""
+    if not snapshot.exists:
+        raise HouseholdNotFoundError("Household unavailable.")
+    data = snapshot.to_dict() or {}
+    if not verify_token(raw_token, str(data.get("token_hash", ""))):
+        raise HouseholdNotFoundError("Household unavailable.")
+    return data
 
 
 def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, Any], str]:
@@ -52,3 +77,99 @@ def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, 
 
     db.collection("households").document(household_id).create(doc)
     return doc, raw_token
+
+
+def check_firestore_health() -> None:
+    """Perform one cheap read of a nonexistent document to verify Firestore reachability."""
+    db = get_firestore_client()
+    db.collection("households").document("__healthcheck__").get()
+
+
+def get_household_doc(household_id: str, raw_token: str) -> dict[str, Any]:
+    """Read and authorize a single household document."""
+    db = get_firestore_client()
+    snapshot = db.collection("households").document(household_id).get()
+    return _require_verified_household(snapshot, raw_token)
+
+
+def add_member_tx(household_id: str, raw_token: str, display_name: str) -> dict[str, Any]:
+    """Atomically append a unique member up to the 8-member lifetime cap."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+    normalized = display_name.casefold()
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        members = list(data.get("members", []))
+
+        if len(members) >= MAX_LIFETIME_MEMBERS:
+            raise ConflictError("Maximum 8 lifetime members reached.")
+        if any(m.get("normalized_name") == normalized for m in members):
+            raise ConflictError(f"A member named '{display_name}' already exists.")
+
+        now = datetime.now(timezone.utc)
+        next_order = max((int(m.get("join_order", 0)) for m in members), default=0) + 1
+        members.append(
+            {
+                "id": generate_short_id(8),
+                "display_name": display_name,
+                "normalized_name": normalized,
+                "join_order": next_order,
+                "archived_at": None,
+                "created_at": now,
+            }
+        )
+        transaction.update(doc_ref, {"members": members, "updated_at": now})
+        data["members"] = members
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
+
+
+def update_member_tx(
+    household_id: str,
+    raw_token: str,
+    member_id: str,
+    display_name: str | None,
+    archived: bool | None,
+) -> dict[str, Any]:
+    """Atomically rename or archive/restore a scoped member inside a Firestore transaction."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        members = [dict(m) for m in data.get("members", [])]
+
+        target = next((m for m in members if m.get("id") == member_id), None)
+        if target is None:
+            raise MemberNotFoundError("Member not found.")
+
+        if display_name is not None:
+            normalized = display_name.casefold()
+            if any(
+                m.get("id") != member_id and m.get("normalized_name") == normalized
+                for m in members
+            ):
+                raise ConflictError(f"A member named '{display_name}' already exists.")
+            target["display_name"] = display_name
+            target["normalized_name"] = normalized
+
+        now = datetime.now(timezone.utc)
+        if archived is not None:
+            if archived and target.get("archived_at") is None:
+                target["archived_at"] = now
+            elif not archived:
+                target["archived_at"] = None
+
+        transaction.update(doc_ref, {"members": members, "updated_at": now})
+        data["members"] = members
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
