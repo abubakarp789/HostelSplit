@@ -11,8 +11,10 @@ from app.security.tokens import (
     hash_token,
     verify_token,
 )
+from app.services.split import split_equal
 
 MAX_LIFETIME_MEMBERS = 8
+MAX_RETAINED_EXPENSES = 200
 
 
 class HouseholdNotFoundError(Exception):
@@ -23,8 +25,16 @@ class MemberNotFoundError(Exception):
     """Raised when a member short ID does not exist inside the household."""
 
 
+class ExpenseNotFoundError(Exception):
+    """Raised when an active expense short ID does not exist inside the household."""
+
+
 class ConflictError(Exception):
     """Raised on duplicate names or prototype cap limits."""
+
+
+class ValidationError(Exception):
+    """Raised when domain membership or archived-member rules fail."""
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +52,30 @@ def _require_verified_household(snapshot: Any, raw_token: str) -> dict[str, Any]
     if not verify_token(raw_token, str(data.get("token_hash", ""))):
         raise HouseholdNotFoundError("Household unavailable.")
     return data
+
+
+def _validate_expense_member_rules(
+    members: list[dict[str, Any]],
+    payer_id: str,
+    participant_ids: list[str],
+    allowed_archived_payer_id: str | None = None,
+    allowed_archived_participant_ids: set[str] | None = None,
+) -> None:
+    """Verify same-household ownership and active/archived retention rules."""
+    member_by_id = {m["id"]: m for m in members}
+    payer = member_by_id.get(payer_id)
+    if payer is None:
+        raise ValidationError("Payer does not belong to this household.")
+    if payer.get("archived_at") is not None and payer_id != allowed_archived_payer_id:
+        raise ValidationError("Archived members cannot be selected as a new payer.")
+
+    retained_participants = allowed_archived_participant_ids or set()
+    for pid in participant_ids:
+        participant = member_by_id.get(pid)
+        if participant is None:
+            raise ValidationError("Participant does not belong to this household.")
+        if participant.get("archived_at") is not None and pid not in retained_participants:
+            raise ValidationError("Archived members cannot be newly added as participants.")
 
 
 def create_household_doc(name: str, member_names: list[str]) -> tuple[dict[str, Any], str]:
@@ -169,6 +203,141 @@ def update_member_tx(
 
         transaction.update(doc_ref, {"members": members, "updated_at": now})
         data["members"] = members
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
+
+
+def add_expense_tx(
+    household_id: str,
+    raw_token: str,
+    title: str,
+    payer_id: str,
+    amount_paisa: int,
+    expense_date: str,
+    participant_ids: list[str],
+) -> dict[str, Any]:
+    """Transactionally add an expense with split_equal shares up to the 200-expense cap."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        members = list(data.get("members", []))
+        expenses = list(data.get("expenses", []))
+
+        if len(expenses) >= MAX_RETAINED_EXPENSES:
+            raise ConflictError("Maximum 200 retained expenses reached.")
+
+        _validate_expense_member_rules(members, payer_id, participant_ids)
+        shares = split_equal(amount_paisa, participant_ids, members)
+        assert sum(s["share_paisa"] for s in shares) == amount_paisa
+
+        now = datetime.now(timezone.utc)
+        expenses.append(
+            {
+                "id": generate_short_id(8),
+                "payer_id": payer_id,
+                "title": title,
+                "amount_paisa": amount_paisa,
+                "expense_date": expense_date,
+                "shares": shares,
+                "created_at": now,
+                "updated_at": now,
+                "deleted_at": None,
+            }
+        )
+        transaction.update(doc_ref, {"expenses": expenses, "updated_at": now})
+        data["expenses"] = expenses
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
+
+
+def update_expense_tx(
+    household_id: str,
+    raw_token: str,
+    expense_id: str,
+    title: str,
+    payer_id: str,
+    amount_paisa: int,
+    expense_date: str,
+    participant_ids: list[str],
+) -> dict[str, Any]:
+    """Transactionally replace an active expense and recompute shares with archived retention."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        members = list(data.get("members", []))
+        expenses = [dict(e) for e in data.get("expenses", [])]
+
+        target = next(
+            (e for e in expenses if e.get("id") == expense_id and e.get("deleted_at") is None),
+            None,
+        )
+        if target is None:
+            raise ExpenseNotFoundError("Expense not found.")
+
+        old_payer_id = target.get("payer_id")
+        old_participants = {s["member_id"] for s in target.get("shares", [])}
+        _validate_expense_member_rules(
+            members,
+            payer_id,
+            participant_ids,
+            allowed_archived_payer_id=old_payer_id,
+            allowed_archived_participant_ids=old_participants,
+        )
+        shares = split_equal(amount_paisa, participant_ids, members)
+        assert sum(s["share_paisa"] for s in shares) == amount_paisa
+
+        now = datetime.now(timezone.utc)
+        target["payer_id"] = payer_id
+        target["title"] = title
+        target["amount_paisa"] = amount_paisa
+        target["expense_date"] = expense_date
+        target["shares"] = shares
+        target["updated_at"] = now
+
+        transaction.update(doc_ref, {"expenses": expenses, "updated_at": now})
+        data["expenses"] = expenses
+        data["updated_at"] = now
+        return data
+
+    return _txn(db.transaction())
+
+
+def delete_expense_tx(household_id: str, raw_token: str, expense_id: str) -> dict[str, Any]:
+    """Transactionally soft-delete an active expense by setting deleted_at."""
+    db = get_firestore_client()
+    doc_ref = db.collection("households").document(household_id)
+
+    @firestore.transactional
+    def _txn(transaction: firestore.Transaction) -> dict[str, Any]:
+        snapshot = doc_ref.get(transaction=transaction)
+        data = _require_verified_household(snapshot, raw_token)
+        expenses = [dict(e) for e in data.get("expenses", [])]
+
+        target = next(
+            (e for e in expenses if e.get("id") == expense_id and e.get("deleted_at") is None),
+            None,
+        )
+        if target is None:
+            raise ExpenseNotFoundError("Expense not found.")
+
+        now = datetime.now(timezone.utc)
+        target["deleted_at"] = now
+        target["updated_at"] = now
+
+        transaction.update(doc_ref, {"expenses": expenses, "updated_at": now})
+        data["expenses"] = expenses
         data["updated_at"] = now
         return data
 

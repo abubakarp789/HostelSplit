@@ -1,6 +1,12 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
+
+from app.services.money import MAX_AMOUNT_PAISA
+from app.services.summary import PKT_TZ
+
+MIN_PROTO_DATE = date(2020, 1, 1)
 
 
 def _clean_display_name(value: str, label: str, max_length: int) -> str:
@@ -9,6 +15,19 @@ def _clean_display_name(value: str, label: str, max_length: int) -> str:
     if not cleaned or len(cleaned) > max_length:
         raise ValueError(f"{label} must be 1 to {max_length} characters.")
     return cleaned
+
+
+def _validate_pkt_date_str(value: str) -> str:
+    """Validate YYYY-MM-DD date within [2020-01-01, today in PKT]."""
+    cleaned = value.strip()
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError("Date must be in YYYY-MM-DD format.") from exc
+    today_pkt = datetime.now(PKT_TZ).date()
+    if parsed < MIN_PROTO_DATE or parsed > today_pkt:
+        raise ValueError(f"Date must be between {MIN_PROTO_DATE.isoformat()} and {today_pkt.isoformat()}.")
+    return parsed.isoformat()
 
 
 class CreateHouseholdRequest(BaseModel):
@@ -75,6 +94,52 @@ class UpdateMemberRequest(BaseModel):
         return self
 
 
+class ExpenseWriteRequest(BaseModel):
+    """Validated full-replacement expense fields for create and edit."""
+
+    title: str = Field(..., min_length=1, max_length=100)
+    payer_id: str = Field(..., min_length=1, max_length=32)
+    amount_paisa: StrictInt = Field(..., ge=1, le=MAX_AMOUNT_PAISA)
+    expense_date: str
+    participant_ids: list[str] = Field(..., min_length=1, max_length=8)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        """Trim expense title and enforce 1-100 characters."""
+        return _clean_display_name(value, "Expense title", 100)
+
+    @field_validator("payer_id")
+    @classmethod
+    def validate_payer_id(cls, value: str) -> str:
+        """Ensure payer_id is non-empty."""
+        return _clean_display_name(value, "Payer", 32)
+
+    @field_validator("expense_date")
+    @classmethod
+    def validate_expense_date(cls, value: str) -> str:
+        """Validate expense date against PKT bounds."""
+        return _validate_pkt_date_str(value)
+
+    @field_validator("participant_ids")
+    @classmethod
+    def validate_participants(cls, values: list[str]) -> list[str]:
+        """Require non-empty unique participant IDs."""
+        if not values:
+            raise ValueError("Select at least one participant.")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in values:
+            pid = raw.strip()
+            if not pid:
+                raise ValueError("Participant ID cannot be blank.")
+            if pid in seen:
+                raise ValueError("Duplicate participant IDs are not allowed.")
+            seen.add(pid)
+            cleaned.append(pid)
+        return cleaned
+
+
 class MemberOut(BaseModel):
     """Public member summary returned inside a household snapshot."""
 
@@ -84,16 +149,51 @@ class MemberOut(BaseModel):
     archived_at: datetime | None = None
 
 
+class ExpenseShareOut(BaseModel):
+    """Per-participant share in integer paisa."""
+
+    member_id: str
+    share_paisa: int
+
+
+class ExpenseOut(BaseModel):
+    """Active expense returned inside a household snapshot."""
+
+    id: str
+    payer_id: str
+    title: str
+    amount_paisa: int
+    expense_date: str
+    shares: list[ExpenseShareOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class TransferOut(BaseModel):
+    """Suggested transfer entry ordered by sender join_order."""
+
+    sender_id: str
+    recipient_id: str
+    amount_paisa: int
+
+
 class HouseholdSnapshotResponse(BaseModel):
-    """Household and member snapshot returned on authenticated read or mutation."""
+    """Complete household snapshot built by build_snapshot()."""
 
     household_id: str
     name: str
     is_sample: bool = False
     members: list[MemberOut]
+    expenses: list[ExpenseOut]
+    repayments: list[dict[str, Any]]
+    balances: dict[str, int]
+    member_breakdowns: dict[str, Any]
+    suggested_transfers: list[TransferOut]
+    total_expenses_paisa: int
+    total_repayments_paisa: int
     created_at: datetime
     updated_at: datetime
-    server_time: datetime
+    server_time_utc: datetime
 
 
 class CreateHouseholdResponse(HouseholdSnapshotResponse):

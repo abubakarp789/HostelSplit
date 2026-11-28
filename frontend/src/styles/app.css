@@ -32,6 +32,10 @@ body {
   padding: 1rem 1rem 2.5rem;
 }
 
+.page-with-sticky {
+  padding-bottom: 5.5rem;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -61,7 +65,13 @@ label {
   margin-bottom: 0.3rem;
 }
 
-input[type="text"] {
+.field-group {
+  margin-bottom: 0.9rem;
+}
+
+input[type="text"],
+input[type="date"],
+select {
   width: 100%;
   min-height: 44px;
   padding: 0.55rem 0.7rem;
@@ -70,6 +80,31 @@ input[type="text"] {
   font: inherit;
   background: #ffffff;
   color: var(--text);
+}
+
+input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 44px;
+  padding: 0.35rem 0;
+  font-weight: 500;
+  margin-bottom: 0;
+  cursor: pointer;
+}
+
+.fieldset-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin: 0 0 0.9rem;
 }
 
 button,
@@ -92,6 +127,7 @@ button,
 
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
 .btn-link:focus-visible {
   outline: 3px solid #2563eb;
   outline-offset: 2px;
@@ -115,6 +151,53 @@ button:disabled {
 .btn-danger {
   color: var(--danger);
   border-color: #f3c6c2;
+}
+
+.tablist {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.tab-btn {
+  width: 100%;
+}
+
+.tab-btn-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+.expense-card-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  padding: 0.25rem 0;
+  background: transparent;
+  font-weight: 400;
+}
+
+.sticky-cta-bar {
+  position: sticky;
+  bottom: 0.75rem;
+  z-index: 10;
+  background: rgba(248, 249, 251, 0.94);
+  padding: 0.35rem 0;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.dialog-panel {
+  min-height: 100%;
 }
 
 .row {

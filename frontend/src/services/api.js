@@ -57,3 +57,32 @@ export function updateMember(householdId, token, memberId, patch) {
     }
   );
 }
+
+export function addExpense(householdId, token, payload) {
+  return apiRequest(`/api/households/${encodeURIComponent(householdId)}/expenses`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+export function updateExpense(householdId, token, expenseId, payload) {
+  return apiRequest(
+    `/api/households/${encodeURIComponent(householdId)}/expenses/${encodeURIComponent(expenseId)}`,
+    {
+      method: "PATCH",
+      token,
+      body: payload,
+    }
+  );
+}
+
+export function deleteExpense(householdId, token, expenseId) {
+  return apiRequest(
+    `/api/households/${encodeURIComponent(householdId)}/expenses/${encodeURIComponent(expenseId)}`,
+    {
+      method: "DELETE",
+      token,
+    }
+  );
+}

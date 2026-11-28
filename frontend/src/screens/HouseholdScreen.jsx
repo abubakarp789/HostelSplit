@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addMember, getHousehold, updateMember } from "../services/api";
+import ExpenseDialog from "../components/ExpenseDialog";
+import {
+  addExpense,
+  addMember,
+  deleteExpense,
+  getHousehold,
+  updateExpense,
+  updateMember,
+} from "../services/api";
 import {
   getSavedToken,
   parseInviteLinkInput,
   removeSavedHousehold,
   saveHouseholdLocally,
 } from "../services/storage";
+import { formatBalanceLabel, formatPkr } from "../utils/money";
 
 export default function HouseholdScreen({ householdId, onNavigate }) {
   const [token, setToken] = useState(() => getSavedToken(householdId));
@@ -13,6 +22,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [status, setStatus] = useState(() => (getSavedToken(householdId) ? "loading" : "missing_token"));
   const [error, setError] = useState("");
   const [lastRefreshed, setLastRefreshed] = useState("");
+  const [activeTab, setActiveTab] = useState("expenses");
   const hasSnapshotRef = useRef(false);
 
   // Missing-token prompt state
@@ -29,6 +39,14 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [memberError, setMemberError] = useState("");
   const [editingMemberId, setEditingMemberId] = useState("");
   const [editingName, setEditingName] = useState("");
+
+  // Expense dialogs state
+  const [expenseFormOpen, setExpenseFormOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [detailExpenseId, setDetailExpenseId] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState("");
+  const [expenseBusy, setExpenseBusy] = useState(false);
+  const [expenseActionError, setExpenseActionError] = useState("");
 
   const loadSnapshot = useCallback(
     async (activeToken, isCancelled = () => false) => {
@@ -83,6 +101,10 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
     setShowInvite(false);
     setEditingMemberId("");
     setMemberError("");
+    setExpenseFormOpen(false);
+    setEditingExpense(null);
+    setDetailExpenseId("");
+    setConfirmDeleteId("");
 
     if (stored) {
       setStatus("loading");
@@ -94,6 +116,29 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       cancelled = true;
     };
   }, [householdId, loadSnapshot]);
+
+  // Refresh on tab focus / visibility change when viewing the dashboard
+  useEffect(() => {
+    if (!token || status !== "ready") return undefined;
+
+    function refreshIfIdle() {
+      if (expenseFormOpen || expenseBusy || memberBusy) return;
+      loadSnapshot(token);
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === "visible") {
+        refreshIfIdle();
+      }
+    }
+
+    window.addEventListener("focus", refreshIfIdle);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", refreshIfIdle);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [token, status, expenseFormOpen, expenseBusy, memberBusy, loadSnapshot]);
 
   async function handlePasteSubmit(event) {
     event.preventDefault();
@@ -112,11 +157,13 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         name: data.name,
         token: parsed.token,
       });
+      hasSnapshotRef.current = true;
       setSnapshot(data);
       setStatus("ready");
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err) {
       setToken("");
+      hasSnapshotRef.current = false;
       if (err.status === 404) {
         setStatus("unavailable");
       } else {
@@ -184,6 +231,39 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setMemberError(err.message || "Could not update member status.");
     } finally {
       setMemberBusy(false);
+    }
+  }
+
+  async function handleSaveExpense(payload) {
+    setExpenseBusy(true);
+    try {
+      const updated = editingExpense
+        ? await updateExpense(householdId, token, editingExpense.id, payload)
+        : await addExpense(householdId, token, payload);
+      setSnapshot(updated);
+      setLastRefreshed(new Date().toLocaleTimeString());
+      setExpenseFormOpen(false);
+      setEditingExpense(null);
+      setDetailExpenseId("");
+    } finally {
+      setExpenseBusy(false);
+    }
+  }
+
+  async function handleConfirmDeleteExpense(expenseId) {
+    if (expenseBusy) return;
+    setExpenseBusy(true);
+    setExpenseActionError("");
+    try {
+      const updated = await deleteExpense(householdId, token, expenseId);
+      setSnapshot(updated);
+      setLastRefreshed(new Date().toLocaleTimeString());
+      setConfirmDeleteId("");
+      setDetailExpenseId("");
+    } catch (err) {
+      setExpenseActionError(err.message || "Could not delete expense.");
+    } finally {
+      setExpenseBusy(false);
     }
   }
 
@@ -298,10 +378,14 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   }
 
   const members = snapshot?.members || [];
+  const expenses = snapshot?.expenses || [];
+  const balances = snapshot?.balances || {};
+  const memberById = new Map(members.map((m) => [m.id, m]));
   const activeCount = members.filter((m) => !m.archived_at).length;
+  const detailExpense = expenses.find((e) => e.id === detailExpenseId) || null;
 
   return (
-    <main className="page">
+    <main className="page page-with-sticky">
       <div className="row" style={{ marginBottom: "0.75rem" }}>
         <button type="button" onClick={() => onNavigate("/")}>
           ← Home
@@ -355,6 +439,100 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           </div>
         )}
       </section>
+
+      <div className="tablist" role="tablist" aria-label="Household sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "expenses"}
+          className={`tab-btn ${activeTab === "expenses" ? "tab-btn-active" : ""}`}
+          onClick={() => setActiveTab("expenses")}
+        >
+          Expenses ({expenses.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "balances"}
+          className={`tab-btn ${activeTab === "balances" ? "tab-btn-active" : ""}`}
+          onClick={() => setActiveTab("balances")}
+        >
+          Balances ({members.length})
+        </button>
+      </div>
+
+      {activeTab === "expenses" ? (
+        <section className="card" role="tabpanel" aria-label="Expenses">
+          <div className="row" style={{ marginBottom: "0.5rem" }}>
+            <h2 className="grow" style={{ marginBottom: 0 }}>
+              Expenses ({expenses.length})
+            </h2>
+            <span className="muted">Total {formatPkr(snapshot.total_expenses_paisa || 0)}</span>
+          </div>
+
+          {expenses.length === 0 ? (
+            <p className="muted" style={{ marginBottom: 0 }}>
+              No expenses yet — add your first shared cost.
+            </p>
+          ) : (
+            <ul className="list-plain">
+              {[...expenses].reverse().map((exp) => {
+                const payerName = memberById.get(exp.payer_id)?.display_name || "Unknown";
+                const partNames = exp.shares
+                  .map((s) => memberById.get(s.member_id)?.display_name || "Unknown")
+                  .join(", ");
+                return (
+                  <li key={exp.id} className="member-item">
+                    <button
+                      type="button"
+                      className="expense-card-btn"
+                      onClick={() => {
+                        setConfirmDeleteId("");
+                        setExpenseActionError("");
+                        setDetailExpenseId(exp.id);
+                      }}
+                    >
+                      <div className="row">
+                        <strong className="grow" style={{ textAlign: "left" }}>
+                          {exp.title}
+                        </strong>
+                        <strong>{formatPkr(exp.amount_paisa)}</strong>
+                      </div>
+                      <div className="muted" style={{ textAlign: "left", marginTop: "0.2rem" }}>
+                        {exp.expense_date} · Paid by {payerName}
+                      </div>
+                      <div className="muted" style={{ textAlign: "left", fontSize: "0.84rem" }}>
+                        Shared by: {partNames}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      ) : (
+        <section className="card" role="tabpanel" aria-label="Balances">
+          <h2 style={{ marginBottom: "0.5rem" }}>Net balances</h2>
+          <p className="muted" style={{ marginTop: 0, fontSize: "0.86rem" }}>
+            Positive means gets back; negative means owes. Sum of all balances is PKR 0.
+          </p>
+          <ul className="list-plain">
+            {members.map((member) => {
+              const bal = balances[member.id] ?? 0;
+              return (
+                <li key={member.id} className="member-item row">
+                  <div className="grow">
+                    <strong>{member.display_name}</strong>{" "}
+                    {member.archived_at && <span className="badge">Archived</span>}
+                  </div>
+                  <span style={{ fontWeight: 600 }}>{formatBalanceLabel(bal)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section className="card" aria-labelledby="members-heading">
         <div className="row" style={{ marginBottom: "0.5rem" }}>
@@ -440,7 +618,10 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         </ul>
 
         {members.length < 8 ? (
-          <form onSubmit={handleAddMember} style={{ marginTop: "1rem", borderTop: "1px solid var(--border)", paddingTop: "0.85rem" }}>
+          <form
+            onSubmit={handleAddMember}
+            style={{ marginTop: "1rem", borderTop: "1px solid var(--border)", paddingTop: "0.85rem" }}
+          >
             <label htmlFor="new-member-name">Add roommate</label>
             <div className="row">
               <input
@@ -463,6 +644,119 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
           </p>
         )}
       </section>
+
+      <div className="sticky-cta-bar">
+        <button
+          type="button"
+          className="btn-primary btn-full"
+          disabled={activeCount === 0}
+          onClick={() => {
+            setEditingExpense(null);
+            setExpenseFormOpen(true);
+          }}
+        >
+          + Add expense
+        </button>
+      </div>
+
+      {detailExpense && !expenseFormOpen && (
+        <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+          <div className="dialog-panel page">
+            <div className="row" style={{ marginBottom: "0.75rem" }}>
+              <h1 id="detail-title" className="grow" style={{ marginBottom: 0 }}>
+                {detailExpense.title}
+              </h1>
+              <button type="button" disabled={expenseBusy} onClick={() => setDetailExpenseId("")}>
+                Close
+              </button>
+            </div>
+
+            <section className="card">
+              <p>
+                <strong>Amount:</strong> {formatPkr(detailExpense.amount_paisa)}
+              </p>
+              <p>
+                <strong>Date:</strong> {detailExpense.expense_date}
+              </p>
+              <p>
+                <strong>Paid by:</strong> {memberById.get(detailExpense.payer_id)?.display_name || "Unknown"}
+              </p>
+
+              <h2 style={{ fontSize: "1rem", marginTop: "1rem" }}>Participant shares</h2>
+              <ul className="list-plain">
+                {detailExpense.shares.map((s) => (
+                  <li key={s.member_id} className="row" style={{ padding: "0.25rem 0" }}>
+                    <span className="grow">{memberById.get(s.member_id)?.display_name || "Unknown"}</span>
+                    <strong>{formatPkr(s.share_paisa)}</strong>
+                  </li>
+                ))}
+              </ul>
+
+              {expenseActionError && (
+                <p role="alert" className="error-text">
+                  {expenseActionError}
+                </p>
+              )}
+
+              {confirmDeleteId === detailExpense.id ? (
+                <div className="card card-warn" style={{ marginTop: "1rem", marginBottom: 0 }}>
+                  <p style={{ marginTop: 0 }}>
+                    Delete this expense? Balances will update immediately.
+                  </p>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={expenseBusy}
+                      onClick={() => handleConfirmDeleteExpense(detailExpense.id)}
+                    >
+                      {expenseBusy ? "Deleting..." : "Confirm delete"}
+                    </button>
+                    <button type="button" disabled={expenseBusy} onClick={() => setConfirmDeleteId("")}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="row" style={{ marginTop: "1rem" }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={expenseBusy}
+                    onClick={() => {
+                      setEditingExpense(detailExpense);
+                      setExpenseFormOpen(true);
+                    }}
+                  >
+                    Edit expense
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={expenseBusy}
+                    onClick={() => setConfirmDeleteId(detailExpense.id)}
+                  >
+                    Delete expense
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {expenseFormOpen && (
+        <ExpenseDialog
+          members={members}
+          expense={editingExpense}
+          busy={expenseBusy}
+          onSave={handleSaveExpense}
+          onCancel={() => {
+            setExpenseFormOpen(false);
+            setEditingExpense(null);
+          }}
+        />
+      )}
     </main>
   );
 }
