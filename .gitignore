@@ -1,0 +1,29 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python / uv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Vite
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# GCP / credential JSON files (never commit keys)
+*credentials*.json
+*service-account*.json
+*service_account*.json
+*-key.json
+application_default_credentials.json
+.gcloud/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

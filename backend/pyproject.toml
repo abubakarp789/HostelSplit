@@ -1,0 +1,10 @@
+[project]
+name = "hostelsplit-backend"
+version = "0.1.0"
+description = "HostelSplit FastAPI backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "google-cloud-firestore>=2.19.0,<3.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+]
