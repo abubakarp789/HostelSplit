@@ -26,10 +26,9 @@ Students sharing a hostel room or flat in Pakistan often track shared groceries,
 
 ## Validation
 
-- **Anonymous 5-question student-chat poll (`N = 0`)**: Not yet validated beyond 0 poll responses. The planned anonymous 5-question student-chat poll was not conducted before the build, so aggregate counts (`Q1–Q5`) are `0` and `[PENDING]` in [docs/validation.md](docs/validation.md).
-- **2-person live bug-bash**: `[PENDING: 2-person bug-bash results]`
-- **Organizer confirmation**: `[PENDING: who confirmed, when, wording]`
-- **First-hand observation**: `[PENDING: include brief personal note only if applicable; otherwise omit]`
+- **Informal 4-question WhatsApp quick-check (`N = 4`)**: Conducted in group chats with visible replies (not anonymous). *(The planned 5-question anonymous Google Form was not run, and the plan's "always shared equally?" question was not asked.)* Aggregate tallies in [docs/validation.md](docs/validation.md): shares living expenses (`yes 3 of 4`, `no 1 of 4`), tracking (`personal notes 2 of 4`, `mental math 1 of 4`, `do not lend at all 1 of 4`, `WhatsApp/spreadsheet/app 0 of 4`), confusion (`rarely 2 of 4`, `sometimes 1 of 4`, `never/often 0 of 4`, `1 open comment: "depends on the person"`), and whether a shared link + summary helps (`yes 1 of 4`, `no 2 of 4` — one noting they only track large amounts — `ambiguous 1 of 4` answering `"rarely"`).
+- **Convenience-sample limitation**: Tiny convenience sample from informal chats; it cannot be generalized, and it gives skeptical rather than confirming evidence for the summary feature. **Not yet validated beyond 4 poll responses.**
+- **2-person live bug-bash**: Not yet conducted.
 
 ---
 
@@ -147,12 +146,12 @@ No login is required to test the live app (`Try a sample household`) or run the 
 | Frontend production bundle | `npm run build` (`vite build`, in `frontend/`) | Zero external font/CDN URLs, zero `console.log` | **Exit 0** (`41` modules) |
 | Full-cap Firestore sizing & scratch doc round trip | `uv run --no-sync python tools/measure_household_size.py` | 8 members, 200 expenses × 8 shares × 100-char titles, 200 repayments; live `hostelsplit_scratch` write/read/delete | **137,186 B / 1 MiB (13.08%)**, **426 / 40,000** index entries (**14,516** worst-case = **36.29%**); Firestore **ACCEPTED** |
 | Mobile `360×740` Playwright/Chrome check (`frontend/dist`) | Headless Chrome `360×740` walkthrough | Landing, sample expenses, balances, Ali breakdown, Escape close, delete cleanup | **`scrollWidth = 360` (`0` overflow)** on all 4 screens, **0 console/page errors** |
-| Live `(default)` Firestore integration suite | `HOSTELSPLIT_RUN_INTEGRATION=1 uv run --no-sync pytest tests/integration/ -v` | Household isolation, simultaneous concurrent append, two sample docs, full-cap doc write/read (`test-` cleanup) | **Written; gated (pending live run)** |
-| Live Cloud Run URL `GET` smoke check | `GET /api/health`, `/`, `/h/test` on `hostelsplit-391620382008.asia-south1.run.app` | Revision `hostelsplit-00006-nr8` returned `200` right after deploy (`04:55 AM PKT`); later Phase 8 re-check at `14:09 PKT` returned `503` because project billing was disabled (`billingEnabled: false`) | **Requires billing re-enable on `hostelsplit-516108` in GCP Console** |
+| Live `(default)` Firestore integration suite | `HOSTELSPLIT_RUN_INTEGRATION=1 uv run --no-sync pytest tests/integration/ -v` | Household isolation, simultaneous concurrent append, two sample docs, full-cap doc write/read (`test-` cleanup) | **`4 passed, 0 failed`** (`75.44s`; 1 Starlette warning; `0` leftover `test-` or `hostelsplit_scratch` docs) |
+| Live Cloud Run URL `GET` & API core journey | `GET /api/health`, `/`, `/h/test` + live API journey on `https://hostelsplit-391620382008.asia-south1.run.app` | After linking billing account `011DD8-2E657A-9E1895` (`billingEnabled: true`, `$5` `EXCLUDE_ALL_CREDITS` budget), revision `hostelsplit-00006-nr8` served `3×` spaced `GET` probes (`9/9` `HTTP 200`, `Cache-Control: no-store` on `/api/health`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`) and full throwaway core journey (2 sample + 1 normal household, deleted `204 -> 404`) | **Verified (`200` on all 9 `GET` checks; live API core journey passed; `0` leftover docs)** |
 
 ---
 
-## Limitations, What Is Next, and AI-Assistance Disclosure
+## Limitations and AI-Assistance Disclosure
 
 ### Known Limitations
 
@@ -163,13 +162,6 @@ No login is required to test the live app (`Try a sample household`) or run the 
 - **Prototype caps & Firestore limits**: Enforced at **8 lifetime members**, **200 retained expenses**, **200 retained repayments**, `PKR 1,000,000` per entry, and `16 KB` per mutation request (note: the 16 KB middleware reads the request body via `await request.body()` before rejecting oversized payloads with `422`, a small known weakness; household documents stay safely under Firestore's `1 MiB` document and `40,000` index-entry limits).
 - **Online-only & no payment verification**: Requires network connectivity (`503` stale-snapshot warning when offline). **Recorded only — no money moves**; the app cannot verify whether an off-app payment actually occurred, and **Delete household** is app-level deletion rather than an immediate cloud backup erasure guarantee.
 
-### What Is Next
+### AI-Assistance Disclosure
 
-- Re-enable/verify billing on `hostelsplit-516108`, execute the gated live `(default)` Firestore integration tests (`HOSTELSPLIT_RUN_INTEGRATION=1`), and complete the student-chat poll and 2-person uncoached live bug-bash (`docs/validation.md`).
-- Prioritize post-hackathon polish based on real poll/bug-bash findings (e.g., Step 2 exact minimum-transfer solver, Cloud Monitoring uptime check within free tier, or subcollection storage if caps are raised).
-
-### Honest Build Record & AI-Assistance Disclosure
-
-- **Build record**: *"The empty GCP project and billing link were created at 28 November 2026, 1:49 PM PKT (08:49:31 UTC) with no code or application resources; the repository, Firestore, and Cloud Run resources were created after kickoff."*
-- **Organizer confirmation**: `[PENDING: organizer confirmation — who confirmed, when, wording]`
 - **AI-assistance disclosure**: **Antigravity** (AI coding assistant) drafted implementation code, tests, and documentation against `HostelSplit_Project_Plan_v3.md` under continuous human direction, diff-by-diff review, local/live verification, and manual git/deployment approval.
