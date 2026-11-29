@@ -1,50 +1,59 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import SavedHouseholdsCard from "../components/SavedHouseholdsCard";
+import SaveLinkCard from "../components/SaveLinkCard";
 import { checkHealth, createHousehold, createSampleHousehold } from "../services/api";
 import {
+  clearLinkPromptPending,
   listSavedHouseholds,
+  markLinkPromptPending,
   removeSavedHousehold,
   saveHouseholdLocally,
 } from "../services/storage";
 
 export default function LandingScreen({ onNavigate }) {
-  const [health, setHealth] = useState("Checking...");
+  const nextRowIdRef = useRef(4);
+  const [healthWarning, setHealthWarning] = useState(false);
   const [savedHouseholds, setSavedHouseholds] = useState(() => listSavedHouseholds());
   const [householdName, setHouseholdName] = useState("");
-  const [members, setMembers] = useState(["", "", ""]);
+  const [members, setMembers] = useState(() => [
+    { id: "m-1", name: "" },
+    { id: "m-2", name: "" },
+    { id: "m-3", name: "" },
+  ]);
   const [submitting, setSubmitting] = useState(false);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleError, setSampleError] = useState("");
   const [error, setError] = useState("");
   const [created, setCreated] = useState(null);
-  const [copied, setCopied] = useState("idle");
 
   useEffect(() => {
     let active = true;
-    checkHealth()
+    checkHealth({ checkDb: false })
       .then((data) => {
-        if (active) setHealth(data.status === "ok" ? "API connected (ok)" : "Unexpected status");
+        if (active) setHealthWarning(data?.status !== "ok");
       })
       .catch(() => {
-        if (active) setHealth("API unreachable");
+        if (active) setHealthWarning(true);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  function updateMember(index, value) {
-    setMembers((prev) => prev.map((m, i) => (i === index ? value : m)));
+  function updateMember(rowId, value) {
+    setMembers((prev) => prev.map((m) => (m.id === rowId ? { ...m, name: value } : m)));
   }
 
   function addMemberRow() {
     if (members.length < 8) {
-      setMembers((prev) => [...prev, ""]);
+      const nextId = `m-${nextRowIdRef.current++}`;
+      setMembers((prev) => [...prev, { id: nextId, name: "" }]);
     }
   }
 
-  function removeMemberRow(index) {
+  function removeMemberRow(rowId) {
     if (members.length > 2) {
-      setMembers((prev) => prev.filter((_, i) => i !== index));
+      setMembers((prev) => prev.filter((m) => m.id !== rowId));
     }
   }
 
@@ -77,10 +86,9 @@ export default function LandingScreen({ onNavigate }) {
     event.preventDefault();
     if (submitting || sampleBusy) return;
     setError("");
-    setCopied("idle");
 
     const trimmedName = householdName.trim();
-    const cleanedMembers = members.map((m) => m.trim()).filter(Boolean);
+    const cleanedMembers = members.map((m) => m.name.trim()).filter(Boolean);
     if (!trimmedName) {
       setError("Enter a household name.");
       return;
@@ -98,6 +106,7 @@ export default function LandingScreen({ onNavigate }) {
         name: body.name,
         token: body.token,
       });
+      markLinkPromptPending(body.household_id);
       setSavedHouseholds(listSavedHouseholds());
       setCreated(body);
     } catch (err) {
@@ -111,19 +120,6 @@ export default function LandingScreen({ onNavigate }) {
     ? `${window.location.origin}/h/${created.household_id}#token=${created.token}`
     : "";
 
-  async function handleCopyInvite() {
-    if (!inviteUrl) return;
-    try {
-      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-        throw new Error("Clipboard unavailable");
-      }
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopied("copied");
-    } catch {
-      setCopied("manual");
-    }
-  }
-
   return (
     <main className="page">
       <header style={{ marginBottom: "1rem" }}>
@@ -131,9 +127,15 @@ export default function LandingScreen({ onNavigate }) {
         <p className="muted" style={{ margin: "0.25rem 0" }}>
           Shared expense tracking; no money moves here.
         </p>
-        <p className="muted" style={{ margin: 0 }}>
-          <strong>Backend health:</strong> {health}
-        </p>
+        {healthWarning && (
+          <p
+            role="alert"
+            className="card card-warn"
+            style={{ marginTop: "0.6rem", marginBottom: 0, fontSize: "0.88rem" }}
+          >
+            Service may be waking up or temporarily unreachable. Please try again in a moment.
+          </p>
+        )}
       </header>
 
       <section className="card" aria-labelledby="sample-household-heading">
@@ -158,70 +160,23 @@ export default function LandingScreen({ onNavigate }) {
         </button>
       </section>
 
-      <section className="card" aria-labelledby="saved-households-heading">
-        <h2 id="saved-households-heading">Households on this device</h2>
-        {savedHouseholds.length === 0 ? (
-          <p className="muted" style={{ marginBottom: 0 }}>
-            No saved households on this browser yet. Create one below or open an invite link.
-          </p>
-        ) : (
-          <ul className="list-plain">
-            {savedHouseholds.map((item) => (
-              <li key={item.household_id} className="member-item row">
-                <div className="grow">
-                  <div style={{ fontWeight: 600 }}>{item.name}</div>
-                  <div className="muted">ID: {item.household_id}</div>
-                </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => onNavigate(`/h/${item.household_id}`)}
-                >
-                  Open
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Remove ${item.name} from this device`}
-                  onClick={() => handleForgetDeviceHousehold(item.household_id)}
-                >
-                  Forget
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="muted" style={{ marginBottom: 0, marginTop: "0.75rem", fontSize: "0.82rem" }}>
-          Stored in this browser&apos;s localStorage for convenience (not a secure vault).
-        </p>
-      </section>
+      <SavedHouseholdsCard
+        households={savedHouseholds}
+        onOpen={(id) => onNavigate(`/h/${id}`)}
+        onForget={handleForgetDeviceHousehold}
+      />
 
       {created && (
-        <section className="card card-success" aria-live="polite">
-          <h2>Household created — save your link</h2>
-          <p>
-            Anyone with your private link can view and edit <strong>{created.name}</strong>. Your
-            browser saves this link in localStorage for convenience (not a secure vault). Save it
-            outside one browser — there is no account recovery if lost.
-          </p>
-          <code className="wrap-code">{inviteUrl}</code>
-          <div className="row" style={{ marginTop: "0.75rem" }}>
-            <button type="button" onClick={handleCopyInvite}>
-              {copied === "copied" ? "Copied link" : "Copy invite link"}
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => onNavigate(`/h/${created.household_id}`)}
-            >
-              Open dashboard
-            </button>
-          </div>
-          {copied === "manual" && (
-            <p className="muted" style={{ marginBottom: 0, marginTop: "0.45rem", fontSize: "0.84rem" }}>
-              Clipboard unavailable — select and copy the invite link above manually.
-            </p>
-          )}
-        </section>
+        <SaveLinkCard
+          householdName={created.name}
+          inviteUrl={inviteUrl}
+          onCopy={() => clearLinkPromptPending(created.household_id)}
+          onOpenDashboard={() => onNavigate(`/h/${created.household_id}`)}
+          onDismiss={() => {
+            clearLinkPromptPending(created.household_id);
+            setCreated(null);
+          }}
+        />
       )}
 
       <section className="card" aria-labelledby="create-household-heading">
@@ -248,18 +203,18 @@ export default function LandingScreen({ onNavigate }) {
           <fieldset style={{ border: "1px solid var(--border)", borderRadius: "8px", padding: "0.75rem", margin: "0 0 1rem" }}>
             <legend style={{ fontWeight: 600 }}>Roommates (2–8)</legend>
             {members.map((member, index) => (
-              <div key={index} className="row-nowrap" style={{ marginBottom: "0.5rem" }}>
+              <div key={member.id} className="row-nowrap" style={{ marginBottom: "0.5rem" }}>
                 <input
                   type="text"
                   maxLength={40}
                   aria-label={`Roommate ${index + 1}`}
-                  value={member}
-                  onChange={(e) => updateMember(index, e.target.value)}
+                  value={member.name}
+                  onChange={(e) => updateMember(member.id, e.target.value)}
                   placeholder={`Roommate ${index + 1}`}
                   className="grow"
                 />
                 {members.length > 2 && (
-                  <button type="button" onClick={() => removeMemberRow(index)}>
+                  <button type="button" onClick={() => removeMemberRow(member.id)}>
                     Remove
                   </button>
                 )}

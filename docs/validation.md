@@ -46,13 +46,13 @@
 
 ## Convenience-Sample Limitation
 
-This is a tiny convenience sample (`N = 4`) from informal WhatsApp group chats where replies were visible rather than anonymous; it cannot be generalized to all Pakistani students, and it gives skeptical rather than confirming evidence for the summary feature. **Not yet validated beyond 4 poll responses.**
+This is a tiny convenience sample (`N = 4`) from informal WhatsApp group chats where replies were visible rather than anonymous; it cannot be generalized to all Pakistani students, and it gives skeptical rather than confirming evidence for the summary feature. **Demand is not proven beyond that small sample.**
 
 ---
 
 ## Live Bug-Bash Observations (2 People, Uncoached)
 
-- Live 2-person uncoached bug-bash: **not yet conducted**.
+- Live user test (2-person uncoached bug-bash): **not run within the hackathon window**.
 
 ---
 

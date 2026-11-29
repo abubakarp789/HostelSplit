@@ -110,7 +110,8 @@ input[type="checkbox"] {
   margin: 0 0 0.9rem;
 }
 
-button {
+button,
+.btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -128,6 +129,7 @@ button {
 }
 
 button:focus-visible,
+a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {

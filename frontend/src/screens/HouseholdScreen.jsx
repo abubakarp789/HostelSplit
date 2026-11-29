@@ -4,6 +4,7 @@ import ExpenseDialog from "../components/ExpenseDialog";
 import HouseholdSettingsDialog from "../components/HouseholdSettingsDialog";
 import MemberBreakdownDialog from "../components/MemberBreakdownDialog";
 import RepaymentDialog from "../components/RepaymentDialog";
+import SaveLinkCard from "../components/SaveLinkCard";
 import SummaryDialog from "../components/SummaryDialog";
 import {
   addExpense,
@@ -17,11 +18,18 @@ import {
   voidRepayment,
 } from "../services/api";
 import {
+  clearLinkPromptPending,
   getSavedToken,
+  isLinkPromptPending,
   parseInviteLinkInput,
   removeSavedHousehold,
   saveHouseholdLocally,
 } from "../services/storage";
+import {
+  applyDialogMutationError,
+  getAddExpenseAvailability,
+  isUnavailableError,
+} from "../utils/householdUi";
 import { formatBalanceLabel, formatPkr } from "../utils/money";
 
 export default function HouseholdScreen({ householdId, onNavigate }) {
@@ -44,6 +52,7 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryStale, setSummaryStale] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [showSaveLinkCard, setShowSaveLinkCard] = useState(() => isLinkPromptPending(householdId));
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
@@ -70,6 +79,34 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const [repaymentWarnings, setRepaymentWarnings] = useState([]);
   const [repaymentActionError, setRepaymentActionError] = useState("");
   const [confirmVoidRepaymentId, setConfirmVoidRepaymentId] = useState("");
+
+  const transitionToUnavailable = useCallback(() => {
+    removeSavedHousehold(householdId);
+    clearLinkPromptPending(householdId);
+    hasSnapshotRef.current = false;
+    setShowSaveLinkCard(false);
+    setToken("");
+    setSnapshot(null);
+    setError("");
+    setSettingsOpen(false);
+    setSummaryOpen(false);
+    setSummaryStale(false);
+    setSummaryError("");
+    setEditingMemberId("");
+    setEditingName("");
+    setMemberError("");
+    setExpenseFormOpen(false);
+    setEditingExpense(null);
+    setDetailExpenseId("");
+    setConfirmDeleteId("");
+    setExpenseActionError("");
+    setBreakdownMemberId("");
+    setRepaymentFormOpen(false);
+    setRepaymentSuggestion(null);
+    setRepaymentActionError("");
+    setConfirmVoidRepaymentId("");
+    setStatus("unavailable");
+  }, [householdId]);
 
   const loadSnapshot = useCallback(
     async (activeToken, isCancelled = () => false) => {
@@ -100,12 +137,8 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         setLastRefreshed(new Date().toLocaleTimeString());
       } catch (err) {
         if (isCancelled()) return;
-        if (err.status === 404) {
-          removeSavedHousehold(householdId);
-          hasSnapshotRef.current = false;
-          setToken("");
-          setSnapshot(null);
-          setStatus("unavailable");
+        if (isUnavailableError(err)) {
+          transitionToUnavailable();
         } else {
           setError(err.message || "Could not refresh household.");
           if (!hasSnapshotRef.current) setStatus("error");
@@ -114,45 +147,41 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
         if (!isCancelled()) setRefreshing(false);
       }
     },
-    [householdId]
+    [householdId, transitionToUnavailable]
   );
 
   useEffect(() => {
     let cancelled = false;
-    hasSnapshotRef.current = false;
     const stored = getSavedToken(householdId);
-    setToken(stored);
-    setSnapshot(null);
-    setError("");
-    setSettingsOpen(false);
-    setSummaryOpen(false);
-    setSummaryStale(false);
-    setSummaryError("");
-    setDeleteBusy(false);
-    setDeleteError("");
-    setEditingMemberId("");
-    setMemberError("");
-    setExpenseFormOpen(false);
-    setEditingExpense(null);
-    setDetailExpenseId("");
-    setConfirmDeleteId("");
-    setBreakdownMemberId("");
-    setRepaymentFormOpen(false);
-    setRepaymentSuggestion(null);
-    setRepaymentWarnings([]);
-    setRepaymentActionError("");
-    setConfirmVoidRepaymentId("");
+    if (!stored) return undefined;
 
-    if (stored) {
-      setStatus("loading");
-      loadSnapshot(stored, () => cancelled);
-    } else {
-      setStatus("missing_token");
-    }
+    getHousehold(householdId, stored)
+      .then((data) => {
+        if (cancelled) return;
+        saveHouseholdLocally({
+          household_id: data.household_id,
+          name: data.name,
+          token: stored,
+        });
+        hasSnapshotRef.current = true;
+        setSnapshot(data);
+        setStatus("ready");
+        setLastRefreshed(new Date().toLocaleTimeString());
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isUnavailableError(err)) {
+          transitionToUnavailable();
+        } else {
+          setError(err.message || "Could not refresh household.");
+          if (!hasSnapshotRef.current) setStatus("error");
+        }
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [householdId, loadSnapshot]);
+  }, [householdId, transitionToUnavailable]);
 
   // Refresh on tab focus / visibility change when viewing the dashboard
   useEffect(() => {
@@ -251,7 +280,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setNewMemberName("");
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err) {
-      setMemberError(err.message || "Could not add roommate.");
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setMemberError(e.message || "Could not add roommate.")
+      );
     } finally {
       setMemberBusy(false);
     }
@@ -273,7 +304,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setEditingName("");
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err) {
-      setMemberError(err.message || "Could not rename roommate.");
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setMemberError(e.message || "Could not rename roommate.")
+      );
     } finally {
       setMemberBusy(false);
     }
@@ -290,7 +323,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setSnapshot(updated);
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err) {
-      setMemberError(err.message || "Could not update member status.");
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setMemberError(e.message || "Could not update member status.")
+      );
     } finally {
       setMemberBusy(false);
     }
@@ -307,6 +342,12 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setExpenseFormOpen(false);
       setEditingExpense(null);
       setDetailExpenseId("");
+    } catch (err) {
+      if (isUnavailableError(err)) {
+        transitionToUnavailable();
+        return;
+      }
+      throw err;
     } finally {
       setExpenseBusy(false);
     }
@@ -323,7 +364,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setConfirmDeleteId("");
       setDetailExpenseId("");
     } catch (err) {
-      setExpenseActionError(err.message || "Could not delete expense.");
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setExpenseActionError(e.message || "Could not delete expense.")
+      );
     } finally {
       setExpenseBusy(false);
     }
@@ -340,6 +383,12 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setLastRefreshed(new Date().toLocaleTimeString());
       setRepaymentFormOpen(false);
       setRepaymentSuggestion(null);
+    } catch (err) {
+      if (isUnavailableError(err)) {
+        transitionToUnavailable();
+        return;
+      }
+      throw err;
     } finally {
       setRepaymentBusy(false);
     }
@@ -356,7 +405,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setConfirmVoidRepaymentId("");
       setLastRefreshed(new Date().toLocaleTimeString());
     } catch (err) {
-      setRepaymentActionError(err.message || "Could not void repayment.");
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setRepaymentActionError(e.message || "Could not void repayment.")
+      );
     } finally {
       setRepaymentBusy(false);
     }
@@ -381,15 +432,9 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       setLastRefreshed(new Date().toLocaleTimeString());
       setSummaryOpen(true);
     } catch (err) {
-      if (err.status === 404) {
-        removeSavedHousehold(householdId);
-        hasSnapshotRef.current = false;
-        setToken("");
-        setSnapshot(null);
-        setStatus("unavailable");
-      } else {
-        setSummaryError(err.message || "Could not refresh latest snapshot before opening summary.");
-      }
+      applyDialogMutationError(err, transitionToUnavailable, (e) =>
+        setSummaryError(e.message || "Could not refresh latest snapshot before opening summary.")
+      );
     } finally {
       setSummaryBusy(false);
     }
@@ -525,7 +570,8 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
   const memberBreakdowns = snapshot?.member_breakdowns || {};
   const suggestedTransfers = snapshot?.suggested_transfers || [];
   const memberById = new Map(members.map((m) => [m.id, m]));
-  const activeCount = members.filter((m) => !m.archived_at).length;
+  const { activeCount, disabled: addExpenseDisabled, reason: addExpenseDisabledReason } =
+    getAddExpenseAvailability(members);
   const detailExpense = expenses.find((e) => e.id === detailExpenseId) || null;
   const breakdownMember = memberById.get(breakdownMemberId) || null;
   const breakdownData = breakdownMemberId ? memberBreakdowns[breakdownMemberId] || null : null;
@@ -566,6 +612,18 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
             not affect anyone else.
           </p>
         </section>
+      )}
+
+      {showSaveLinkCard && !snapshot.is_sample && inviteUrl && (
+        <SaveLinkCard
+          householdName={snapshot.name}
+          inviteUrl={inviteUrl}
+          onCopy={() => clearLinkPromptPending(householdId)}
+          onDismiss={() => {
+            clearLinkPromptPending(householdId);
+            setShowSaveLinkCard(false);
+          }}
+        />
       )}
 
       <section className="card">
@@ -889,10 +947,26 @@ export default function HouseholdScreen({ householdId, onNavigate }) {
       )}
 
       <div className="sticky-cta-bar">
+        {addExpenseDisabled && (
+          <div
+            className="card card-warn"
+            role="status"
+            style={{ marginBottom: "0.5rem", padding: "0.65rem 0.85rem" }}
+          >
+            <div className="row">
+              <p className="grow" style={{ margin: 0, fontSize: "0.88rem" }}>
+                {addExpenseDisabledReason}
+              </p>
+              <button type="button" onClick={() => setSettingsOpen(true)}>
+                Open Settings
+              </button>
+            </div>
+          </div>
+        )}
         <button
           type="button"
           className="btn-primary btn-full"
-          disabled={activeCount === 0}
+          disabled={addExpenseDisabled}
           onClick={() => {
             setEditingExpense(null);
             setExpenseFormOpen(true);

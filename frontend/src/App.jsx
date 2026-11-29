@@ -2,12 +2,7 @@ import { useEffect, useState } from "react";
 import HouseholdScreen from "./screens/HouseholdScreen";
 import LandingScreen from "./screens/LandingScreen";
 import { extractFragmentToken, saveHouseholdLocally } from "./services/storage";
-
-function parseRoute(pathname) {
-  const match = pathname.match(/^\/h\/([A-Za-z0-9_-]+)\/?$/);
-  if (match) return { name: "household", householdId: match[1] };
-  return { name: "landing" };
-}
+import { parseRoute } from "./utils/routes";
 
 function captureFragmentToken(pathname, hash) {
   const route = parseRoute(pathname);
@@ -45,6 +40,28 @@ export default function App() {
   const route = parseRoute(pathname);
   if (route.name === "household") {
     return <HouseholdScreen key={route.householdId} householdId={route.householdId} onNavigate={navigate} />;
+  }
+  if (route.name === "not_found") {
+    return (
+      <main className="page">
+        <section className="card">
+          <h1>Page not found</h1>
+          <p className="muted">
+            No page exists at <code>{route.pathname}</code>. Check the address or return home.
+          </p>
+          <a
+            href="/"
+            className="btn btn-primary"
+            onClick={(event) => {
+              event.preventDefault();
+              navigate("/");
+            }}
+          >
+            Back to home
+          </a>
+        </section>
+      </main>
+    );
   }
   return <LandingScreen onNavigate={navigate} />;
 }

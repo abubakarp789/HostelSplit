@@ -84,11 +84,14 @@ No login is required to run the offline suites or test **Try a sample household*
 
 | Check | Command | Result (`2026-11-29`) |
 |---|---|---|
-| Backend pure-function, middleware & fake-DB API tests | `uv run --no-sync pytest -v` (in `backend/`) | **40 passed, 4 skipped** (integration gated), **0 failed** |
-| Frontend money & warning unit tests | `npm test` (in `frontend/`) | **5 passed, 0 failed** |
-| Frontend production bundle | `npm run build` (in `frontend/`) | **Exit 0** (`41` modules) |
+| Backend unit, middleware & fake-DB API tests | `uv run --no-sync pytest -v` (in `backend/`) | **47 passed, 4 skipped** (integration gated), **0 failed** |
+| Backend lint | `uv run --no-sync ruff check` (in `backend/`) | **All checks passed** |
+| Frontend unit tests | `npm test` (in `frontend/`) | **14 passed, 0 failed** |
+| Frontend lint & production bundle | `npm run lint && npm run build` (in `frontend/`) | **Exit 0** (`46` modules) |
+| Live `(default)` Firestore integration suite *(gated)* | `HOSTELSPLIT_RUN_INTEGRATION=1 uv run --no-sync pytest tests/integration/ -v` (in `backend/`, requires ADC) | Opt-in live Firestore checks (`test-` cleanup) |
+| Live HTTP smoke test | `uv run --project backend --no-sync python scripts/smoke.py https://hostelsplit-391620382008.asia-south1.run.app` | Health, sample, add expense, balances, delete (`PASS`/`FAIL`) |
 
-Extended checks (Firestore 1 MiB sizing/index check, `360×740` mobile check, live Firestore integration suite, and Cloud Run verification) are recorded in [docs/ops-notes.md](docs/ops-notes.md).
+Extended checks (Firestore 1 MiB sizing/index check, `360×740` mobile check, and Cloud Run verification) are recorded in [docs/ops-notes.md](docs/ops-notes.md).
 
 ## Known Limitations
 

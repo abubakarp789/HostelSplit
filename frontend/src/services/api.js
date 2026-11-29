@@ -1,4 +1,8 @@
 function extractErrorMessage(body, status) {
+  if (status === 429) {
+    if (typeof body?.detail === "string" && body.detail.trim()) return body.detail;
+    return "Too many requests right now. Please wait a minute and try again.";
+  }
   if (typeof body?.detail === "string") return body.detail;
   if (Array.isArray(body?.detail) && body.detail[0]?.msg) return body.detail[0].msg;
   return `Request failed (HTTP ${status})`;
@@ -31,8 +35,8 @@ async function apiRequest(path, { method = "GET", token = "", body } = {}) {
   return data;
 }
 
-export function checkHealth() {
-  return apiRequest("/api/health");
+export function checkHealth({ checkDb = true } = {}) {
+  return apiRequest(`/api/health?check_db=${checkDb ? "true" : "false"}`);
 }
 
 export function createHousehold(name, memberNames) {

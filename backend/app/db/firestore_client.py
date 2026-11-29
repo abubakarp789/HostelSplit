@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import os
 from typing import Any
@@ -18,6 +18,7 @@ from app.services.summary import PKT_TZ
 MAX_LIFETIME_MEMBERS = 8
 MAX_RETAINED_EXPENSES = 200
 MAX_RETAINED_REPAYMENTS = 200
+SAMPLE_TTL_DAYS = 7
 
 
 class HouseholdNotFoundError(Exception):
@@ -120,26 +121,91 @@ def create_household_doc(
         "expenses": [],
         "repayments": [],
     }
+    if is_sample:
+        doc["expireAt"] = now + timedelta(days=SAMPLE_TTL_DAYS)
 
     db.collection("households").document(household_id).create(doc)
     return doc, raw_token
 
 
 def create_sample_household_doc() -> tuple[dict[str, Any], str]:
-    """Create a fresh disposable sample household seeded through normal write paths."""
-    doc, raw_token = create_household_doc(
-        "Sample: Flat 4B",
-        ["Ali", "Bilal", "Hina"],
-        is_sample=True,
-    )
-    hid = doc["id"]
-    ali_id, bilal_id, hina_id = [m["id"] for m in doc["members"]]
-    today_pkt = datetime.now(PKT_TZ).date().isoformat()
+    """Create a fresh disposable sample household with a single atomic Firestore write."""
+    db = get_firestore_client()
+    now = datetime.now(timezone.utc)
+    t_groceries = now
+    t_internet = now + timedelta(microseconds=1)
+    t_repayment = now + timedelta(microseconds=2)
 
-    add_expense_tx(hid, raw_token, "Groceries", ali_id, 300_000, today_pkt, [ali_id, bilal_id, hina_id])
-    add_expense_tx(hid, raw_token, "Internet", bilal_id, 120_000, today_pkt, [ali_id, bilal_id])
-    final_doc, _warnings = add_repayment_tx(hid, raw_token, hina_id, ali_id, 50_000, today_pkt)
-    return final_doc, raw_token
+    household_id = generate_short_id(12)
+    raw_token = generate_capability_token()
+    today_pkt = now.astimezone(PKT_TZ).date().isoformat()
+
+    members = [
+        {
+            "id": generate_short_id(8),
+            "display_name": display_name,
+            "normalized_name": display_name.casefold(),
+            "join_order": index,
+            "archived_at": None,
+            "created_at": now,
+        }
+        for index, display_name in enumerate(["Ali", "Bilal", "Hina"], start=1)
+    ]
+    ali_id, bilal_id, hina_id = [m["id"] for m in members]
+
+    groceries_shares = split_equal(300_000, [ali_id, bilal_id, hina_id], members)
+    internet_shares = split_equal(120_000, [ali_id, bilal_id], members)
+    assert sum(s["share_paisa"] for s in groceries_shares) == 300_000
+    assert sum(s["share_paisa"] for s in internet_shares) == 120_000
+
+    doc: dict[str, Any] = {
+        "id": household_id,
+        "name": "Sample: Flat 4B",
+        "token_hash": hash_token(raw_token),
+        "is_sample": True,
+        "expireAt": now + timedelta(days=SAMPLE_TTL_DAYS),
+        "created_at": now,
+        "updated_at": t_repayment,
+        "members": members,
+        "expenses": [
+            {
+                "id": generate_short_id(8),
+                "payer_id": ali_id,
+                "title": "Groceries",
+                "amount_paisa": 300_000,
+                "expense_date": today_pkt,
+                "shares": groceries_shares,
+                "created_at": t_groceries,
+                "updated_at": t_groceries,
+                "deleted_at": None,
+            },
+            {
+                "id": generate_short_id(8),
+                "payer_id": bilal_id,
+                "title": "Internet",
+                "amount_paisa": 120_000,
+                "expense_date": today_pkt,
+                "shares": internet_shares,
+                "created_at": t_internet,
+                "updated_at": t_internet,
+                "deleted_at": None,
+            },
+        ],
+        "repayments": [
+            {
+                "id": generate_short_id(8),
+                "sender_id": hina_id,
+                "recipient_id": ali_id,
+                "amount_paisa": 50_000,
+                "payment_date": today_pkt,
+                "created_at": t_repayment,
+                "voided_at": None,
+            }
+        ],
+    }
+
+    db.collection("households").document(household_id).create(doc)
+    return doc, raw_token
 
 
 def delete_household_tx(household_id: str, raw_token: str) -> None:

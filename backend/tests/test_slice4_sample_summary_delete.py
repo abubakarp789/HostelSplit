@@ -1,3 +1,7 @@
+from datetime import datetime
+from unittest.mock import patch
+
+from conftest import FakeDocRef
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -133,3 +137,32 @@ def test_delete_household_returns_204_and_subsequent_access_404(fake_db):
     r_del_again = client.delete(f"/api/households/{hid}", headers=headers)
     assert r_del_again.status_code == 404
     assert r_del_again.json()["detail"] == "Household unavailable."
+
+
+def test_sample_household_uses_single_write_and_sets_expire_at(fake_db):
+    client = TestClient(app)
+    create_calls = 0
+    orig_create = FakeDocRef.create
+
+    def _counting_create(self, doc):
+        nonlocal create_calls
+        create_calls += 1
+        return orig_create(self, doc)
+
+    with patch.object(FakeDocRef, "create", new=_counting_create):
+        sample_res = client.post("/api/households/sample")
+    assert sample_res.status_code == 201
+    assert create_calls == 1
+
+    sample_id = sample_res.json()["household_id"]
+    stored_sample = fake_db.households[sample_id]
+    assert isinstance(stored_sample["expireAt"], datetime)
+    assert stored_sample["expireAt"] > stored_sample["created_at"]
+
+    normal_res = client.post(
+        "/api/households",
+        json={"name": "Normal Flat", "member_names": ["Ali", "Bilal"]},
+    )
+    assert normal_res.status_code == 201
+    normal_id = normal_res.json()["household_id"]
+    assert "expireAt" not in fake_db.households[normal_id]

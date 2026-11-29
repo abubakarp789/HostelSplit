@@ -9,8 +9,16 @@ Detailed operational, verification, and domain-rule notes moved from `README.md`
 - **Region & runtime**: Single Google Cloud Run container (`asia-south1`) serving FastAPI (`/api/*`) and the compiled React 19 / Vite 6 static bundle on the same origin with SPA fallback for `/h/{id}`.
 - **Scaling & credit guardrails**: Configured for request-based billing with scale-to-zero (`--min-instances 0`, `--cpu-throttling`, `--max-instances 2`) and `$5` hackathon GCP credit budget alerts (`40%`, `80%`, `100%`).
 - **Identity & credentials**: Cloud Run uses an attached service identity (`hostelsplit-runtime`, `roles/datastore.user`); local development uses Application Default Credentials (**ADC**). Zero service-account JSON key files are stored in the repository.
-- **Database**: Google Cloud Firestore (Native mode), `(default)` database, single-document `households/{household_id}` model with server-side `@firestore.transactional` updates.
-- **Security headers & middleware**: `/api/*` sets `Cache-Control: no-store`; all responses set `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`. Mutation requests over `16 KB` return `422` (note: current middleware reads `await request.body()` before checking size).
+- **Database**: Google Cloud Firestore (Native mode), `(default)` database, single-document `households/{household_id}` model with server-side `@firestore.transactional` updates. Sample households (`is_sample: true`) are created in a single write with an `expireAt` UTC timestamp (`created_at + 7 days`) so a Firestore TTL policy can purge disposable sample documents automatically.
+- **Security headers & guards**: `/api/*` sets `Cache-Control: no-store`; all responses set `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`. Mutation requests over `16 KB` return `422` (checked via `Content-Length` first and chunked stream counting otherwise). Public creation endpoints (`POST /api/households` and `POST /api/households/sample`) enforce an in-memory per-IP rate limit (`10` requests / `60s`, resolving client IP from the rightmost valid `X-Forwarded-For` entry) returning `429` with `Retry-After`.
+
+### Firestore TTL Policy Command (Manual Setup)
+
+To enable automatic cleanup of sample households via the `expireAt` timestamp field:
+
+```powershell
+gcloud firestore fields ttls update expireAt --collection-group=households --database="(default)" --enable-ttl --project=YOUR_GCP_PROJECT_ID
+```
 
 ---
 

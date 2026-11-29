@@ -1,4 +1,40 @@
 const STORAGE_KEY = "hostelsplit_households";
+const PENDING_SAVE_KEY = "hostelsplit_pending_link_saves";
+
+function readPendingSet() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(PENDING_SAVE_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string" && id.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePendingSet(ids) {
+  try {
+    sessionStorage.setItem(PENDING_SAVE_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore storage quota or private-browsing errors.
+  }
+}
+
+export function markLinkPromptPending(householdId) {
+  if (!householdId) return;
+  const current = readPendingSet();
+  if (!current.includes(householdId)) {
+    writePendingSet([...current, householdId]);
+  }
+}
+
+export function isLinkPromptPending(householdId) {
+  if (!householdId) return false;
+  return readPendingSet().includes(householdId);
+}
+
+export function clearLinkPromptPending(householdId) {
+  if (!householdId) return;
+  writePendingSet(readPendingSet().filter((id) => id !== householdId));
+}
 
 function readList() {
   try {

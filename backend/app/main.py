@@ -32,13 +32,31 @@ def _apply_security_headers(response: Response, path: str) -> Response:
 async def add_security_and_size_guards(request: Request, call_next) -> Response:
     """Enforce mutation payload limits, no-store on /api/*, and safe headers."""
     if request.url.path.startswith("/api/") and request.method in {"POST", "PATCH", "PUT"}:
-        body = await request.body()
-        if len(body) > MAX_MUTATION_BYTES:
-            response = JSONResponse(
-                status_code=422,
-                content={"detail": "Request payload too large."},
-            )
-            return _apply_security_headers(response, request.url.path)
+        raw_content_length = request.headers.get("content-length")
+        if raw_content_length is not None:
+            try:
+                declared_length = int(raw_content_length)
+            except ValueError:
+                declared_length = -1
+            if declared_length < 0 or declared_length > MAX_MUTATION_BYTES:
+                response = JSONResponse(
+                    status_code=422,
+                    content={"detail": "Request payload too large."},
+                )
+                return _apply_security_headers(response, request.url.path)
+
+        total = 0
+        chunks: list[bytes] = []
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_MUTATION_BYTES:
+                response = JSONResponse(
+                    status_code=422,
+                    content={"detail": "Request payload too large."},
+                )
+                return _apply_security_headers(response, request.url.path)
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
 
     response = await call_next(request)
     return _apply_security_headers(response, request.url.path)
@@ -59,16 +77,17 @@ def _resolve_static_dir() -> Path | None:
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
-    """Verify Firestore reachability with one cheap read and return status."""
-    try:
-        check_firestore_health()
-    except (GoogleAPIError, GoogleAuthError, OSError) as exc:
-        logger.warning("Health probe failed: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=503,
-            detail="Service temporarily unavailable.",
-        ) from exc
+def health(check_db: bool = True) -> dict[str, str]:
+    """Verify service reachability and optionally probe Firestore."""
+    if check_db:
+        try:
+            check_firestore_health()
+        except (GoogleAPIError, GoogleAuthError, OSError) as exc:
+            logger.warning("Health probe failed: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail="Service temporarily unavailable.",
+            ) from exc
     return {"status": "ok"}
 
 

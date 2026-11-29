@@ -1,3 +1,6 @@
+from unittest.mock import patch
+
+from fastapi import Request
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
@@ -27,6 +30,16 @@ def test_health_503_when_firestore_unreachable(fake_db):
     assert res.headers["X-Frame-Options"] == "DENY"
 
 
+def test_health_shallow_skips_firestore(fake_db):
+    fake_db.health_error = ServiceUnavailable("Firestore down")
+    client = TestClient(app)
+    res = client.get("/api/health?check_db=false")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok"}
+    assert res.headers["Cache-Control"] == "no-store"
+    assert fake_db.last_doc_id is None
+
+
 def test_middleware_16kb_limit_and_security_headers(fake_db):
     client = TestClient(app)
 
@@ -54,3 +67,54 @@ def test_middleware_16kb_limit_and_security_headers(fake_db):
     root = client.get("/")
     assert root.headers["Referrer-Policy"] == "no-referrer"
     assert root.headers["X-Frame-Options"] == "DENY"
+
+
+def test_middleware_rejects_oversized_content_length_before_reading_body(fake_db):
+    client = TestClient(app)
+
+    async def _forbid_stream(self):
+        raise AssertionError("Body stream should not be read when Content-Length exceeds limit.")
+        yield b""  # pragma: no cover
+
+    with patch.object(Request, "stream", new=_forbid_stream):
+        res = client.post(
+            "/api/households",
+            content=b'{"name":"ok","member_names":["A","B"]}',
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(MAX_MUTATION_BYTES + 1),
+            },
+        )
+    assert res.status_code == 422
+    assert res.json() == {"detail": "Request payload too large."}
+    assert res.headers["Cache-Control"] == "no-store"
+
+
+def test_middleware_enforces_limit_on_streamed_body_without_content_length(fake_db):
+    client = TestClient(app)
+
+    def _oversized_chunks():
+        yield b'{"name":"'
+        yield b"a" * (MAX_MUTATION_BYTES // 2)
+        yield b"b" * (MAX_MUTATION_BYTES // 2 + 100)
+        yield b'","member_names":["Ali","Bilal"]}'
+
+    too_big = client.post(
+        "/api/households",
+        content=_oversized_chunks(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert too_big.status_code == 422
+    assert too_big.json() == {"detail": "Request payload too large."}
+
+    def _small_chunks():
+        yield b'{"name":"Streamed Flat",'
+        yield b'"member_names":["Ali","Bilal"]}'
+
+    ok_stream = client.post(
+        "/api/households",
+        content=_small_chunks(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert ok_stream.status_code == 201
+    assert ok_stream.json()["name"] == "Streamed Flat"

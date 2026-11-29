@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 import app.db.firestore_client as fc
+from app.security.rate_limit import creation_rate_limiter
 
 
 class FakeSnapshot:
@@ -99,6 +100,7 @@ class FakeFirestoreDB:
 @pytest.fixture
 def fake_db():
     """Patch Firestore client and transactional decorator to use an in-memory DB."""
+    creation_rate_limiter.reset()
     db = FakeFirestoreDB()
 
     def _fake_transactional(fn):

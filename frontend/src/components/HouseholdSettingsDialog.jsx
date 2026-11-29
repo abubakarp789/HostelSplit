@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { copyTextToClipboard } from "../utils/clipboard";
 import useDialogA11y from "../utils/useDialogA11y";
 
 export default function HouseholdSettingsDialog({
@@ -31,15 +32,10 @@ export default function HouseholdSettingsDialog({
   useDialogA11y(panelRef, onClose, deleteBusy || memberBusy);
 
   async function handleCopyInvite() {
-    if (!inviteUrl) return;
-    try {
-      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-        throw new Error("Clipboard unavailable");
-      }
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopiedInvite("copied");
-    } catch {
-      setCopiedInvite("manual");
+    const result = await copyTextToClipboard(inviteUrl);
+    setCopiedInvite(result);
+    if (result === "manual") {
+      setShowInvite(true);
     }
   }
 
@@ -173,6 +169,9 @@ export default function HouseholdSettingsDialog({
           </p>
 
           <div className="row">
+            <button type="button" className="btn-primary" onClick={handleCopyInvite}>
+              {copiedInvite === "copied" ? "Copied household link" : "Copy household link"}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -187,14 +186,15 @@ export default function HouseholdSettingsDialog({
             </button>
           </div>
 
+          {copiedInvite === "copied" && (
+            <p role="status" className="success-text" style={{ marginBottom: 0, marginTop: "0.6rem", fontSize: "0.88rem" }}>
+              Household link copied to clipboard.
+            </p>
+          )}
+
           {showInvite && (
             <div className="card card-warn" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
               <code className="wrap-code">{inviteUrl}</code>
-              <div className="row" style={{ marginTop: "0.6rem" }}>
-                <button type="button" onClick={handleCopyInvite}>
-                  {copiedInvite === "copied" ? "Copied link" : "Copy invite link"}
-                </button>
-              </div>
               {copiedInvite === "manual" && (
                 <p className="muted" style={{ marginBottom: 0, marginTop: "0.4rem", fontSize: "0.84rem" }}>
                   Clipboard unavailable — select and copy the link text above manually.

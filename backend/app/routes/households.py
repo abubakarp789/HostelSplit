@@ -35,6 +35,7 @@ from app.schemas.households import (
     RepaymentCreateResponse,
     UpdateMemberRequest,
 )
+from app.security.rate_limit import enforce_creation_rate_limit
 from app.services.snapshot import build_snapshot
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,12 @@ def _handle_db_call(fn, *args):
         ) from exc
 
 
-@router.post("", response_model=CreateHouseholdResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CreateHouseholdResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_creation_rate_limit)],
+)
 def create_household(payload: CreateHouseholdRequest) -> CreateHouseholdResponse:
     """Create a household document in Firestore and return its raw token once."""
     doc, raw_token = _handle_db_call(create_household_doc, payload.name, payload.member_names)
@@ -100,7 +106,12 @@ def create_household(payload: CreateHouseholdRequest) -> CreateHouseholdResponse
     return CreateHouseholdResponse(**snapshot.model_dump(), token=raw_token)
 
 
-@router.post("/sample", response_model=CreateHouseholdResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/sample",
+    response_model=CreateHouseholdResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_creation_rate_limit)],
+)
 def create_sample_household() -> CreateHouseholdResponse:
     """Create a fresh disposable sample household seeded with the worked Ali/Bilal/Hina data."""
     doc, raw_token = _handle_db_call(create_sample_household_doc)
