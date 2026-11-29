@@ -26,11 +26,10 @@ Students sharing a hostel room or flat in Pakistan often track shared groceries,
 
 ## Validation
 
-- **Anonymous 5-question student-chat poll**: `N = [TODO: fill exact response count N]` responses collected between `[TODO: start timestamp PKT]` and `[TODO: cutoff timestamp PKT]` across `[TODO: chat channel(s)]`. See [docs/validation.md](docs/validation.md) for exact question wording and aggregate counts (`[TODO: fill Q1–Q5 tallies and consented quotes]`).
-- **Convenience-sample limitation**: An informal chat poll is a small convenience sample and cannot be generalized to all Pakistani students. **"Not yet validated beyond `[TODO: N]` poll responses."**
-- **2-person live bug-bash**: `[TODO: record uncoached live bug-bash completion outcomes, exact confusion points, and fixes/deferrals]`
-- **Organizer confirmation**: `[TODO: record organizer reply]`
-- **First-hand observation**: `[TODO: include brief personal note only if applicable; otherwise omit]`
+- **Anonymous 5-question student-chat poll (`N = 0`)**: Not yet validated beyond 0 poll responses. The planned anonymous 5-question student-chat poll was not conducted before the build, so aggregate counts (`Q1–Q5`) are `0` and `[PENDING]` in [docs/validation.md](docs/validation.md).
+- **2-person live bug-bash**: `[PENDING: 2-person bug-bash results]`
+- **Organizer confirmation**: `[PENDING: who confirmed, when, wording]`
+- **First-hand observation**: `[PENDING: include brief personal note only if applicable; otherwise omit]`
 
 ---
 
@@ -161,7 +160,7 @@ No login is required to test the live app (`Try a sample household`) or run the 
 - **Rate limiting omitted**: Intentionally excluded from this prototype to fit the solo hackathon schedule (Cloud Run `--max-instances 2` bounds container scaling).
 - **Last writer wins on same-expense edits**: Concurrent additions of separate expenses/repayments retry cleanly in Firestore transactions; simultaneous edits to the exact same expense overwrite last-writer-wins (client refreshes snapshot after every write).
 - **`localStorage` is convenience, not a vault**: Anyone sharing a device browser profile can read saved fragment links, and clearing browser data removes saved device links if the user has not backed them up elsewhere.
-- **Prototype caps & Firestore limits**: Enforced at **8 lifetime members**, **200 retained expenses**, **200 retained repayments**, `PKR 1,000,000` per entry, and `16 KB` per mutation request (staying safely under Firestore's `1 MiB` document and `40,000` index-entry limits).
+- **Prototype caps & Firestore limits**: Enforced at **8 lifetime members**, **200 retained expenses**, **200 retained repayments**, `PKR 1,000,000` per entry, and `16 KB` per mutation request (note: the 16 KB middleware reads the request body via `await request.body()` before rejecting oversized payloads with `422`, a small known weakness; household documents stay safely under Firestore's `1 MiB` document and `40,000` index-entry limits).
 - **Online-only & no payment verification**: Requires network connectivity (`503` stale-snapshot warning when offline). **Recorded only — no money moves**; the app cannot verify whether an off-app payment actually occurred, and **Delete household** is app-level deletion rather than an immediate cloud backup erasure guarantee.
 
 ### What Is Next
@@ -172,4 +171,5 @@ No login is required to test the live app (`Try a sample household`) or run the 
 ### Honest Build Record & AI-Assistance Disclosure
 
 - **Build record**: *"The empty GCP project and billing link were created at 28 November 2026, 1:49 PM PKT (08:49:31 UTC) with no code or application resources; the repository, Firestore, and Cloud Run resources were created after kickoff."*
+- **Organizer confirmation**: `[PENDING: organizer confirmation — who confirmed, when, wording]`
 - **AI-assistance disclosure**: **Antigravity** (AI coding assistant) drafted implementation code, tests, and documentation against `HostelSplit_Project_Plan_v3.md` under continuous human direction, diff-by-diff review, local/live verification, and manual git/deployment approval.

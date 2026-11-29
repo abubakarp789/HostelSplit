@@ -7,7 +7,7 @@
 
 ## 2. `GET /api/health` Probes `(default)` Firestore
 
-- **Decision**: `GET /api/health` performs one cheap document read (`households/__healthcheck__`, a nonexistent document ID) against `(default)` Firestore and returns `503` (`{"detail": "Service temporarily unavailable."}`) if Firestore is unreachable, or `200` (`{"status": "ok"}`) otherwise.
+- **Decision**: `GET /api/health` performs one cheap document read (`households/healthcheck-probe`, a nonexistent document ID) against `(default)` Firestore and returns `503` (`{"detail": "Service temporarily unavailable."}`) if Firestore is unreachable, or `200` (`{"status": "ok"}`) otherwise.
 - **Why**: Aligns with Section 10's contract so outages or credential/IAM failures are surfaced immediately without scanning collections or reading real household data. (Cost note: one read per explicit health check stays minimal within Firestore's 50,000 daily free reads; if a 5-minute Cloud Monitoring uptime check is added later, that adds ~288 reads/day.)
 
 ## 3. Full-Cap Firestore Sizing & Index-Entry Measurement (Slice 1)
